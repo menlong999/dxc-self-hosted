@@ -1,0 +1,36 @@
+{
+  "compilerOptions": {
+    "allowUnreachableCode": false,
+    "allowUnusedLabels": false,
+    "declaration": true,
+    "declarationMap": true,
+    "exactOptionalPropertyTypes": true,
+    "forceConsistentCasingInFileNames": true,
+    "lib": ["ES2023"],
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "noFallthroughCasesInSwitch": true,
+    "noImplicitOverride": true,
+    "noPropertyAccessFromIndexSignature": true,
+    "noUncheckedIndexedAccess": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "paths": {
+      "@dxc/config": ["./packages/config/src/index.ts"],
+      "@dxc/contracts": ["./packages/contracts/src/index.ts"],
+      "@dxc/object-storage": ["./packages/object-storage/src/index.ts"],
+      "@dxc/renderer-wechat": ["./packages/renderer-wechat/src/index.ts"],
+      "@dxc/security": ["./packages/security/src/index.ts"],
+      "@dxc/wechat-client": ["./packages/wechat-client/src/index.ts"],
+      "@dxc/workflow-state": ["./packages/workflow-state/src/index.ts"]
+    },
+    "resolveJsonModule": true,
+    "rootDir": ".",
+    "skipLibCheck": false,
+    "sourceMap": true,
+    "strict": true,
+    "target": "ES2023",
+    "types": ["node"],
+    "verbatimModuleSyntax": true
+  }
+}

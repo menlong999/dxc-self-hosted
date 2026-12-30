@@ -1,0 +1,23 @@
+{
+  "name": "@dxc/renderer-wechat",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@dxc/contracts": "workspace:*",
+    "marked": "18.0.7",
+    "sanitize-html": "2.17.6",
+    "yaml": "2.9.0",
+    "zod": "4.4.3"
+  },
+  "devDependencies": {
+    "@types/sanitize-html": "2.16.1"
+  },
+  "license": "AGPL-3.0-only"
+}

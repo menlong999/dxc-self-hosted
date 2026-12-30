@@ -1,0 +1,14 @@
+AGENTS.md
+README.md
+coverage/
+demos/
+dist/
+docs/
+fixtures/renderer/*.golden.html
+node_modules/
+pnpm-lock.yaml
+.codex-dxc-rewrite/
+.playwright-cli/
+acceptance-runs/
+output/
+.artifacts/

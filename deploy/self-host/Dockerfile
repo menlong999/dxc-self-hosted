@@ -1,0 +1,44 @@
+# syntax=docker/dockerfile:1.7
+FROM node:24.14.0-bookworm-slim@sha256:d8e448a56fc63242f70026718378bd4b00f8c82e78d20eefb199224a4d8e33d8 AS manifests
+ENV CI=true
+ENV PNPM_HOME=/pnpm
+ENV PATH="${PNPM_HOME}:${PATH}"
+WORKDIR /app
+RUN corepack enable && corepack prepare pnpm@11.17.0 --activate
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig*.json ./
+COPY apps/cli/package.json ./apps/cli/
+COPY apps/server/package.json ./apps/server/
+COPY apps/worker/package.json ./apps/worker/
+COPY packages/config/package.json ./packages/config/
+COPY packages/contracts/package.json ./packages/contracts/
+COPY packages/object-storage/package.json ./packages/object-storage/
+COPY packages/renderer-wechat/package.json ./packages/renderer-wechat/
+COPY packages/security/package.json ./packages/security/
+COPY packages/wechat-client/package.json ./packages/wechat-client/
+COPY packages/workflow-state/package.json ./packages/workflow-state/
+FROM manifests AS build
+RUN pnpm install --frozen-lockfile --registry=https://registry.npmjs.org/
+FROM build AS compile
+COPY . .
+RUN node scripts/check-source.mjs --archive && pnpm build
+
+FROM manifests AS production
+RUN pnpm --filter @dxc/server... --filter @dxc/worker... install --prod --frozen-lockfile --registry=https://registry.npmjs.org/
+
+FROM node:24.14.0-bookworm-slim@sha256:d8e448a56fc63242f70026718378bd4b00f8c82e78d20eefb199224a4d8e33d8
+ENV NODE_ENV=production
+WORKDIR /app
+RUN install -d -o node -g node -m 0700 /var/lib/dxc/assets
+COPY --from=production /app/ ./
+COPY --from=compile /app/source.tar.gz /app/LICENSE /app/THIRD_PARTY_NOTICES.md ./
+COPY --from=compile /app/apps/server/dist ./apps/server/dist
+COPY --from=compile /app/apps/worker/dist ./apps/worker/dist
+COPY --from=compile /app/packages/config/dist ./packages/config/dist
+COPY --from=compile /app/packages/contracts/dist ./packages/contracts/dist
+COPY --from=compile /app/packages/object-storage/dist ./packages/object-storage/dist
+COPY --from=compile /app/packages/renderer-wechat/dist ./packages/renderer-wechat/dist
+COPY --from=compile /app/packages/security/dist ./packages/security/dist
+COPY --from=compile /app/packages/wechat-client/dist ./packages/wechat-client/dist
+COPY --from=compile /app/packages/workflow-state/dist ./packages/workflow-state/dist
+USER node
+CMD ["node", "apps/server/dist/self-host.js"]

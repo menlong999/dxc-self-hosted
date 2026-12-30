@@ -1,0 +1,18 @@
+{
+  "command": "workflow.next",
+  "data": {
+    "project": {
+      "projectId": "11111111-1111-4111-8111-111111111111",
+      "title": "文章主题"
+    },
+    "workItem": {
+      "nextAction": {
+        "type": "run-stage"
+      },
+      "skill": "dxc-research",
+      "stage": "research",
+      "workItemId": "wi2_AgAFABEREREREUERgRERERERERHunMY2PuDe6rcO6p937ae2b8ZNiY2dZ7SB8Ci7NbZM6s9T9OxMNmxDkj-_62B2HN61_beOsxtl5OBr8L_J4KEi.db39b4259968394c04fef12be5886d6d"
+    }
+  },
+  "ok": true
+}

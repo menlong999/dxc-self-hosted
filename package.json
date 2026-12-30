@@ -1,0 +1,44 @@
+{
+  "name": "@dxc/self-host-workspace",
+  "version": "0.1.0",
+  "private": true,
+  "description": "DeployX 内容工作台个人自托管版",
+  "type": "module",
+  "packageManager": "pnpm@11.17.0",
+  "engines": {
+    "node": ">=24.0.0 <25.0.0",
+    "pnpm": ">=11.0.0 <12.0.0"
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "check": "pnpm run format:check && pnpm run lint && pnpm run typecheck && pnpm run test",
+    "clean": "tsc -b --clean",
+    "dev:cli": "tsx apps/cli/src/self-host.ts",
+    "dev:server": "tsx --env-file-if-exists=.env.local apps/server/src/self-host.ts",
+    "dev:worker": "tsx --env-file-if-exists=.env.local apps/worker/src/self-host.ts",
+    "dxc": "node apps/cli/dist/self-host.js",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "lint": "eslint .",
+    "package:cli": "node scripts/build-cli-package.mjs",
+    "test": "pnpm run build && vitest run --maxWorkers=2",
+    "test:integration:mongodb": "node -e \"if(!process.env.DXC_SELF_HOST_TEST_MONGODB_URI) throw Error('Set DXC_SELF_HOST_TEST_MONGODB_URI to a local temporary MongoDB')\" && vitest run apps/server/test/self-host.integration.test.ts",
+    "typecheck": "tsc -b --pretty false && tsc -p tsconfig.tests.json --pretty false",
+    "check:source": "node scripts/check-source.mjs",
+    "source": "node scripts/check-source.mjs --archive",
+    "verify:cli": "node scripts/verify-cli-package-install.mjs"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "24.13.3",
+    "eslint": "10.7.0",
+    "eslint-config-prettier": "10.1.8",
+    "esbuild": "0.28.1",
+    "prettier": "3.9.6",
+    "tsx": "4.23.1",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.65.0",
+    "vitest": "4.1.10"
+  },
+  "license": "AGPL-3.0-only"
+}

@@ -1,0 +1,33 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": true,
+    "outDir": "dist",
+    "rootDir": "src",
+    "tsBuildInfoFile": "dist/.tsbuildinfo"
+  },
+  "include": ["src/**/*.ts"],
+  "references": [
+    {
+      "path": "../../packages/config"
+    },
+    {
+      "path": "../../packages/contracts"
+    },
+    {
+      "path": "../../packages/object-storage"
+    },
+    {
+      "path": "../../packages/renderer-wechat"
+    },
+    {
+      "path": "../../packages/security"
+    },
+    {
+      "path": "../../packages/wechat-client"
+    },
+    {
+      "path": "../../packages/workflow-state"
+    }
+  ]
+}

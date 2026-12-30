@@ -1,0 +1,35 @@
+{
+  "files": [],
+  "references": [
+    {
+      "path": "./packages/contracts"
+    },
+    {
+      "path": "./packages/config"
+    },
+    {
+      "path": "./packages/object-storage"
+    },
+    {
+      "path": "./packages/security"
+    },
+    {
+      "path": "./packages/renderer-wechat"
+    },
+    {
+      "path": "./packages/wechat-client"
+    },
+    {
+      "path": "./packages/workflow-state"
+    },
+    {
+      "path": "./apps/cli"
+    },
+    {
+      "path": "./apps/server"
+    },
+    {
+      "path": "./apps/worker"
+    }
+  ]
+}

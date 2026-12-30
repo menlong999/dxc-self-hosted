@@ -1,0 +1,51 @@
+name: Self-hosted checks
+
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      mongo:
+        image: mongo:8.0
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.adminCommand({ping:1}).ok'"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      DXC_SELF_HOST_TEST_MONGODB_URI: mongodb://127.0.0.1:27017
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: corepack enable && corepack prepare pnpm@11.17.0 --activate
+      - run: pnpm install --frozen-lockfile --registry=https://registry.npmjs.org/
+      - run: pnpm run check:source
+      - run: pnpm run check
+      - run: pnpm run package:cli
+      - run: pnpm run verify:cli
+      - name: Check Docker and the instance source download
+        env:
+          DXC_WECHAT_APP_ID: wx0000000000000000
+        run: |
+          mkdir -m 700 secrets
+          openssl rand -hex 16 > secrets/wechat-app-secret
+          docker compose build server
+          openssl rand -hex 32 > secrets/pairing-code
+          chmod 0444 secrets/*
+          docker compose up -d --no-build --wait --wait-timeout 120
+          curl --fail --silent --show-error http://127.0.0.1:8787/source -o source.tar.gz
+          tar -tzf source.tar.gz | sort | diff -u <(git ls-files | sort) -
+          python3 - <<'PY'
+          import pathlib, tarfile
+          with tarfile.open("source.tar.gz") as source:
+              for entry in source:
+                  assert entry.isfile() and source.extractfile(entry).read() == pathlib.Path(entry.name).read_bytes()
+          PY

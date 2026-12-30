@@ -1,0 +1,46 @@
+{
+  "schemaVersion": "1",
+  "templateId": "wechat-minimal@1",
+  "rendererVersion": "0.2.1",
+  "cases": [
+    {
+      "name": "minimal",
+      "sourceHash": "971494a216f86c541937bcdef6b2ebed9cf44d4e75ac4e626accd0980115f50c",
+      "htmlHash": "0187cb457ae102bceaaed47e3fb84868745b0da86664dfe2c4826065e5da74ea",
+      "preflightOk": true,
+      "metrics": {
+        "digestCharacters": 4,
+        "htmlCharacters": 515,
+        "imageCount": 0,
+        "externalLinkCount": 1,
+        "tableCount": 0
+      }
+    },
+    {
+      "name": "full",
+      "sourceHash": "42ed16df264df7f682a280ec863376fbd7c78d2e8f360518515199701c2dc905",
+      "htmlHash": "22621dbbef8822750aa1d222d65b15d04a3957c9f6968dd07c483a235f00d31d",
+      "preflightOk": true,
+      "metrics": {
+        "digestCharacters": 14,
+        "htmlCharacters": 2244,
+        "imageCount": 1,
+        "externalLinkCount": 2,
+        "tableCount": 1
+      }
+    },
+    {
+      "name": "unsafe",
+      "sourceHash": "b009dcdb2be5262cd78cc61ff6015e192b99f4e1076bc2b64f429079df457022",
+      "htmlHash": "2c5867e9289058a696b5dd2777dc796f71d89899272ecda1ae55b8d6e826885d",
+      "preflightOk": false,
+      "metrics": {
+        "digestCharacters": 17,
+        "htmlCharacters": 398,
+        "imageCount": 2,
+        "externalLinkCount": 0,
+        "tableCount": 0
+      }
+    }
+  ]
+}

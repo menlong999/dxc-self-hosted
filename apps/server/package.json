@@ -1,0 +1,25 @@
+{
+  "name": "@dxc/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/app.d.ts",
+      "import": "./dist/app.js"
+    }
+  },
+  "dependencies": {
+    "@dxc/config": "workspace:*",
+    "@dxc/contracts": "workspace:*",
+    "@dxc/object-storage": "workspace:*",
+    "@dxc/renderer-wechat": "workspace:*",
+    "@dxc/security": "workspace:*",
+    "@dxc/wechat-client": "workspace:*",
+    "@dxc/workflow-state": "workspace:*",
+    "fastify": "5.12.5",
+    "mongodb": "7.5.0",
+    "zod": "4.4.3"
+  },
+  "license": "AGPL-3.0-only"
+}

@@ -1,0 +1,16 @@
+{
+  "source": "full.md",
+  "templates": {
+    "wechat-academic-paper@1": "ca4e543eff73df33ba9f467898e9421e054c191148d65cec4907be00fad4281b",
+    "wechat-aurora-glass@1": "961aebd2bd02fa4d13d19e5dce895168e903b67f0734f9237476d1f8a4a934c0",
+    "wechat-bauhaus@1": "c3bd81bfdd178f9cadb88a5e06f8b24afa44e671d2b131729fe98f31089c8746",
+    "wechat-cyberpunk-neon@1": "0ccbf4460de357296569225dfdaa96b3a5f11578d6206287dd19d24e783eb9a2",
+    "wechat-knowledge-base@1": "899f90ea1070568140b78a37c4a49af901465c7068986739893f4a8ce50cfb6f",
+    "wechat-luxury-gold@1": "9cc9c90e43c9a27fcdbf35efa67bb7acbe2ef5e316171787a9d97ea34237fd8f",
+    "wechat-minimal@1": "22621dbbef8822750aa1d222d65b15d04a3957c9f6968dd07c483a235f00d31d",
+    "wechat-morandi-forest@1": "92e2960a770e12dccf12349f0e7680698cf88e1bf36bd7f141822d3c333305b3",
+    "wechat-neo-brutalism@1": "76e2968136b89ff5aa3596b94ec7c81e4892328bf4e33fe59eb7e7be7d90df78",
+    "wechat-receipt@1": "71c159e6313dd5a74a705fcf96c4c79f2136536362af3e4b9888f2325b029c8b",
+    "wechat-sunset-film@1": "d05049935e17a9856b2b3df70aada595066dec7455855ec58d2d902fd1e246c2"
+  }
+}

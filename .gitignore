@@ -1,0 +1,54 @@
+# Dependencies and build output
+node_modules/
+dist/
+build/
+coverage/
+.turbo/
+.pnpm-store/
+*.tsbuildinfo
+
+# Local runtime state
+.dxc/
+.dxc-self-hosted/
+data/
+tmp/
+*.log
+*.pid
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.cer
+secrets/
+
+# Editors and operating systems
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Test artifacts
+test-results/
+playwright-report/
+.artifacts/
+
+# Local review, acceptance runs, and browser captures
+.codex-dxc-rewrite/
+.playwright-cli/
+acceptance-runs/
+output/
+
+source.tar.gz
+*.tgz
+*.sqlite*
+*.db
+*.dmp
+*.dump
+*.bak
+*.zip
