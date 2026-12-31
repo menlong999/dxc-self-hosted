@@ -26,8 +26,8 @@ describe("instance configuration", () => {
     expect(
       loadSelfHostConfig({ ...sample, DXC_WECHAT_APP_ID: "wx1111111111111111" }).tenantId,
     ).not.toBe(config.tenantId);
-    expect(() =>
-      loadSelfHostConfig({ ...sample, DXC_MONGODB_DATABASE: "another_application" }),
-    ).toThrow("DXC_MONGODB_DATABASE");
+    expect(() => loadSelfHostConfig({ ...sample, DXC_SQLITE_FILE: "relative.sqlite" })).toThrow(
+      "DXC_SQLITE_FILE",
+    );
   });
 });

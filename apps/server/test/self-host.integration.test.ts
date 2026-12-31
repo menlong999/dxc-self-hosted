@@ -9,7 +9,7 @@ import { WechatCli } from "../../cli/src/wechat.js";
 import { runWechatDraftWorker } from "../../worker/src/wechat-draft-runtime.js";
 import { createSelfHostServer } from "../src/self-host-runtime.js";
 
-const baseUrl = "http://127.0.0.1:8787";
+const baseUrl = "http://127.0.0.1:18787";
 const pairingCode = randomBytes(32).toString("hex");
 const output = { writeStderr() {}, writeStdout() {} };
 
@@ -130,6 +130,15 @@ describe("自托管工作流", () => {
       });
 
       await client.setup({ noOpen: false, server: baseUrl, timeoutSeconds: 5 }, output);
+      // A new invocation must reuse the paired address even when it is on another port.
+      const resumed = new WechatCli({
+        fetch: fetchLocal,
+        stateDirectory: path.join(temporary, "cli"),
+        openExternal() {
+          throw new Error("An active device should not be asked to pair again");
+        },
+      });
+      await resumed.setup({ noOpen: false, timeoutSeconds: 5 }, output);
       await expect(
         createSelfHostServer({ ...environment, DXC_WECHAT_APP_ID: "wx1111111111111111" }),
       ).rejects.toThrow("DXC_SELF_HOST_ACCOUNT_MISMATCH");

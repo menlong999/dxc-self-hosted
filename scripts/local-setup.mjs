@@ -27,8 +27,6 @@ const hints = {
   launch: "请在桌面应用完成首次设置、权限或许可提示。若系统要求重启，请重启后让助手继续。",
   consent: "缺少本机容器环境。",
   compose: "请检查本机 Docker Compose v2 或以上版本是否可用。",
-  migration:
-    "发现旧版 MongoDB 容器或卷。已停止启动，请保留旧版和数据卷，参照 https://github.com/menlong999/dxc-self-hosted/blob/main/docs/migration.md 核对备份。",
   owner: "发现其他目录的同名实例或遗留卷。请从原部署目录继续，不要重建或删除。",
   config: "本机配置不完整或有不安全的文件链接。请管理员检查原目录，助手未覆盖配置。",
   build: "构建未完成。请检查 Docker 拉取基础镜像和依赖的网络、磁盘空间及源码完整性。",
@@ -205,26 +203,6 @@ export async function install(
     if (!ready && action === "ip") fail("NO_LOCAL_INSTANCE");
     stage = "owner";
     const label = "label=com.docker.compose.project=" + project;
-    if (!trial) {
-      stage = "migration";
-      const volumes = await docker(["volume", "ls", "--filter", label, "--format", "{{.Name}}"]);
-      const services = await docker([
-        "ps",
-        "-a",
-        "--filter",
-        label,
-        "--format",
-        '{{.Label "com.docker.compose.service"}}',
-      ]);
-      if (
-        volumes
-          .split(/\r?\n/u)
-          .some((name) => name === project + "_mongo" || name === project + "_assets") ||
-        services.split(/\r?\n/u).some((name) => ["mongo", "server", "worker"].includes(name))
-      )
-        fail("LEGACY_MIGRATION_REQUIRED");
-      stage = "owner";
-    }
     const owners = await docker([
       "ps",
       "-a",

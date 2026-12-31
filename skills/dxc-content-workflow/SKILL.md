@@ -1,6 +1,6 @@
 ---
 name: dxc-content-workflow
-description: DxC 八阶段微信公众号文章总控。用户要从主题创建、导入 Markdown/DOCX/TXT 成稿、从任意阶段开始、恢复或继续一篇文章时使用。
+description: DxC 个人版实例连接与微信公众号文章总控。用户要连接或检查自托管实例、从主题创建、导入 Markdown/DOCX/TXT 成稿、从任意阶段开始、恢复或继续一篇文章时使用。
 ---
 
 # DxC 内容工作流
@@ -11,13 +11,16 @@ description: DxC 八阶段微信公众号文章总控。用户要从主题创建
 
 ## 连接自托管实例
 
-每个新的创建、导入采用、恢复、明确重入或刷新文章任务开始前，调用一次
-`dxc-self-hosted setup --json`。如果宿主已验证能实时处理 `DXC_BROWSER_EVENT` 并用侧边栏打开页面，
-使用 `dxc-self-hosted setup --no-open --json`。配对时保持同一调用运行，引导管理员在当前页面输入配对码。
+用户要求连接或检查个人版实例，以及每个新建、导入采用、恢复、明确重入或刷新文章任务开始前，调用一次 setup。
+通常使用 `dxc-self-hosted setup --json`。用户明确指定实例地址，或明确要连接本次部署成功返回的实例时，
+使用 `dxc-self-hosted setup --server <实例地址> --json`，原样传入该地址。无法确定地址时先问清，不猜端口。
+宿主已验证能实时处理 `DXC_BROWSER_EVENT` 并用侧边栏打开页面时，分别使用
+`dxc-self-hosted setup --no-open --json` 或 `dxc-self-hosted setup --server <实例地址> --no-open --json`。
+配对时保持同一调用运行，引导管理员在当前页面输入配对码。
 其余宿主使用系统浏览器，打开失败时只呈现 CLI 给出的一个短时链接。配对码和公众号凭据由管理员在
 自己的浏览器或实例中配置，禁止要求用户发到对话或者读取本机凭据文件。
 
-只在收到 `ok=true` 且 `data.status=ready` 的最终结构化结果后继续。等待、失败或取消时停止文章动作，
+只在收到 `ok=true` 且 `data.status=ready` 的最终结果后继续。仅要求连接或检查时，说明设备已连接并停下，不能据此声称微信接口权限已验证。等待、失败或取消时停止文章动作，
 只说明当前事项和 CLI 提示。同一任务内阶段交接不重复初始化。
 
 ## 开始或继续

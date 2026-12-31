@@ -10,8 +10,6 @@ const selfHostEnvironment = z.object({
     .default("info"),
   DXC_SQLITE_FILE: z.string().regex(/^\/.+\.sqlite$/u),
   DXC_SHARED_FILES: z.enum(["0", "1"]).default("0"),
-  DXC_MONGODB_URI: z.never().optional(),
-  DXC_MONGODB_DATABASE: z.never().optional(),
   DXC_PUBLIC_BASE_URL: z
     .url()
     .transform((value) => new URL(value))

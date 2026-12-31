@@ -109,7 +109,6 @@
 !docs/decisions/0048-local-installation.md
 !docs/decisions/0049-single-container.md
 !docs/fixtures/v0.3-workflow-start.json
-!docs/migration.md
 !docs/vps.md
 !docs/wechat-ip.md
 !eslint.config.mjs

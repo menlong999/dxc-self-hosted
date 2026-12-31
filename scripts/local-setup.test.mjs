@@ -3,12 +3,15 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
+import { createServer } from "node:net";
+import { once } from "node:events";
 import { join } from "node:path";
 import process from "node:process";
 import { URL, URLSearchParams } from "node:url";
@@ -26,11 +29,18 @@ afterEach(() => {
   for (const dir of temporary.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 const image = "dxc-self-hosted:local-1234567890123456";
-function init(dir, ttl) {
+function init(dir, ttl, preferredPort) {
   let ready;
   const url = new Promise((resolve) => (ready = resolve));
   const report = vi.fn();
-  const done = provision({ dir, image, ttl, report, open: async (url) => ready(url) });
+  const done = provision({
+    dir,
+    image,
+    ttl,
+    preferredPort,
+    report,
+    open: async (url) => ready(url),
+  });
   return { url, done, report };
 }
 const fields = { id: "wx1111111111111111", secret: "x".repeat(32), name: "测试公众号" };
@@ -78,6 +88,28 @@ describe("private provisioning page", () => {
     expect((await submit(await again.url)).status).toBe(500);
     await stopped;
   });
+  it("uses one alternative address in both Docker and pairing links when the port is busy", async () => {
+    const listener = createServer();
+    await once(listener.listen(0, "127.0.0.1"), "listening");
+    try {
+      const busy = listener.address().port;
+      const dir = temp();
+      const flow = init(dir, 10000, busy);
+      expect((await submit(await flow.url)).status).toBe(200);
+      await flow.done;
+      const config = readFileSync(join(dir, ".env"), "utf8");
+      const port = Number(config.match(/^DXC_HOST_PORT=(\d+)$/mu)?.[1]);
+      expect(port).toBeGreaterThan(0);
+      expect(port).not.toBe(busy);
+      expect(config).toContain("DXC_PUBLIC_BASE_URL=http://127.0.0.1:" + port + "\n");
+      expect(flow.report).toHaveBeenCalledWith(
+        expect.objectContaining({ code: "EADDRINUSE", stage: "listen" }),
+      );
+      expect(listener.listening).toBe(true);
+    } finally {
+      listener.close();
+    }
+  });
   it("expires without writing config", async () => {
     const dir = temp(),
       flow = init(dir, 40);
@@ -110,9 +142,7 @@ function fixture(options = {}) {
     if (options.failure && line.includes(options.failure)) throw new Error("test");
     if (command === process.execPath) config(cwd);
     if (line.startsWith("context")) return "unix:///test";
-    if (line.startsWith("volume ls ") && options.legacyVolume)
-      return "dxc-self-hosted_" + options.legacyVolume;
-    if (line.includes("com.docker.compose.service")) return options.legacy ? "mongo" : "";
+    if (line.startsWith("volume ls ") && options.orphanVolume) return "dxc-self-hosted_instance";
     if (line.startsWith("ps ")) return options.foreign ? "/elsewhere" : options.existing ? dir : "";
     if (line.includes(" ps ")) return options.unhealthy ? "dxc starting" : "dxc healthy";
     if (line.includes(" port ")) return "127.0.0.1:12345";
@@ -161,14 +191,11 @@ describe("source installer", () => {
     expect(f.calls.join(" ")).not.toMatch(/ down | build |local-config/u);
     expect(f.calls.join(" ")).toContain("--no-recreate");
   });
-  it.each([{ legacy: true }, { legacyVolume: "mongo" }, { legacyVolume: "assets" }])(
-    "stops on legacy resources before provisioning or rebuilding %j",
-    async (opts) => {
-      const f = fixture(opts);
-      expect(await f.run("start-ip")).toMatchObject({ ok: false, stage: "migration" });
-      expect(f.calls.join(" ")).not.toMatch(/ up |build |local-config| exec | down | rm /u);
-    },
-  );
+  it("does not overwrite a data volume without its owning container", async () => {
+    const f = fixture({ orphanVolume: true });
+    expect(await f.run("start-ip")).toMatchObject({ ok: false, stage: "owner" });
+    expect(f.calls.join(" ")).not.toMatch(/ up |build |local-config| exec | down | rm /u);
+  });
   it.each([{ foreign: true }, { env: { DOCKER_HOST: "ssh://remote" } }, { failure: "version" }])(
     "stops before changes for %j",
     async (opts) => {

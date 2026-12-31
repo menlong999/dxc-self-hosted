@@ -3,6 +3,8 @@ import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { createServer as createProbe } from "node:net";
+import { once } from "node:events";
 import { join } from "node:path";
 import process from "node:process";
 import { URLSearchParams } from "node:url";
@@ -34,7 +36,29 @@ function show(url) {
     ),
   );
 }
-function save(dir, fields, image) {
+// Select a stable loopback address once, before writing a new instance's configuration.
+async function choosePort(preferred, report) {
+  const probe = createProbe();
+  try {
+    try {
+      await once(probe.listen(preferred, "127.0.0.1"), "listening");
+    } catch (error) {
+      if (error.code !== "EADDRINUSE") throw error;
+      report({
+        event: "self_host.provision.port_busy",
+        stage: "listen",
+        type: error.name,
+        code: error.code,
+        message: error.message,
+      });
+      await once(probe.listen(0, "127.0.0.1"), "listening");
+    }
+    return probe.address().port;
+  } finally {
+    if (probe.listening) probe.close();
+  }
+}
+function save(dir, fields, image, port) {
   const id = fields.get("id"),
     name = fields.get("name")?.trim(),
     secret = fields.get("secret");
@@ -61,21 +85,22 @@ function save(dir, fields, image) {
       name +
       "'\nDXC_IMAGE=" +
       image +
-      "\n",
+      `\nDXC_HOST_PORT=${port}\nDXC_PUBLIC_BASE_URL=http://127.0.0.1:${port}\n`,
     { flag: "wx", mode: 0o600 },
   );
   return code;
 }
-export function provision({
+export async function provision({
   dir,
   image,
   open = show,
   ttl = 600000,
+  preferredPort = 8787,
   report = (data) => process.stderr.write(JSON.stringify(data) + "\n"),
 }) {
+  if (!/^dxc-self-hosted:local-[0-9a-f]{16}$/u.test(image)) throw new Error("Invalid image");
+  const port = await choosePort(preferredPort, report);
   return new Promise((resolve, reject) => {
-    if (!/^dxc-self-hosted:local-[0-9a-f]{16}$/u.test(image))
-      return reject(new Error("Invalid image"));
     const path = "/" + randomBytes(32).toString("hex");
     let origin,
       finished = false;
@@ -125,7 +150,7 @@ export function provision({
             if (body.length > 2048) return refuse(413, "body-limit");
           }
           if (finished) return refuse(410, "expired");
-          const code = save(dir, new URLSearchParams(body), image);
+          const code = save(dir, new URLSearchParams(body), image, port);
           if (!code) return refuse(400, "fields");
           send(
             200,
