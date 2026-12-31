@@ -100,10 +100,12 @@
 !assets/logo/DeployX-Content-DxC-icon-v5-1024.png
 !assets/logo/DeployX-Content-DxC-icon-v5-108.png
 !compose.yaml
+!deploy/dxc-local-setup/SKILL.md
 !deploy/self-host/Dockerfile
 !docs/README.md
 !docs/architecture.md
 !docs/decisions/0047-personal-self-hosted.md
+!docs/decisions/0048-local-installation.md
 !docs/fixtures/v0.3-workflow-start.json
 !docs/vps.md
 !docs/wechat-ip.md
@@ -179,6 +181,9 @@
 !pnpm-workspace.yaml
 !scripts/build-cli-package.mjs
 !scripts/check-source.mjs
+!scripts/local-config.mjs
+!scripts/local-setup.mjs
+!scripts/local-setup.test.mjs
 !scripts/npm-executable.mjs
 !scripts/npm-executable.test.mjs
 !scripts/skill-content-methods.test.mjs

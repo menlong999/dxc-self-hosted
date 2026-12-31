@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import { Readable } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
-import { main, publicLookup, queryIPv4 } from "./wechat-ip.mjs";
+import { installerIPv4, main, publicLookup, queryIPv4 } from "./wechat-ip.mjs";
 
 function response(parts, statusCode = 200) {
   return vi.fn((_url, _options, receive) => {
@@ -32,13 +32,13 @@ async function run(query, args = []) {
 
 describe("Worker IP guidance", () => {
   it("sends only a single bounded HTTPS GET and prints one copyable address", async () => {
-    const request = response(["1.1.", "1.1\n"]);
+    const request = response(["当前 IP：1.1.", "1.1  来自于：中国 广东 深圳\n"]);
     const result = await run(() => queryIPv4(request));
     expect(result).toMatchObject({ code: 0, stdout: "1.1.1.1\n" });
     expect(result.stderr).toContain("IP 白名单");
     expect(request).toHaveBeenCalledTimes(1);
     expect(request).toHaveBeenCalledWith(
-      "https://api.ipify.org/",
+      "https://myip.ipip.net/",
       { family: 4, lookup: publicLookup, agent: false, signal: expect.anything() },
       expect.any(Function),
     );
@@ -62,18 +62,20 @@ describe("Worker IP guidance", () => {
     "1".repeat(33),
   ])("rejects unsafe DNS and response value %s", async (value) => {
     const done = vi.fn();
-    publicLookup("api.ipify.org", {}, done, (_host, _options, cb) => cb(null, value));
+    publicLookup("myip.ipip.net", {}, done, (_host, _options, cb) => cb(null, value));
     expect(done).toHaveBeenCalledWith(expect.any(Error));
-    const result = await run(() => queryIPv4(response([value])));
+    const result = await run(() =>
+      queryIPv4(response(["当前 IP：" + value + "  来自于：中国 广东"])),
+    );
     expect(result).toMatchObject({ code: 1, stdout: "" });
     expect(result.stderr).not.toContain(value);
   });
   it("uses the verified address and preserves DNS errors", () => {
     const done = vi.fn();
-    publicLookup("api.ipify.org", {}, done, (_host, _options, cb) => cb(null, "1.1.1.1"));
+    publicLookup("myip.ipip.net", {}, done, (_host, _options, cb) => cb(null, "1.1.1.1"));
     expect(done).toHaveBeenCalledWith(null, "1.1.1.1", 4);
     const failure = new Error("DNS failed");
-    publicLookup("api.ipify.org", {}, done, (_host, _options, cb) => cb(failure));
+    publicLookup("myip.ipip.net", {}, done, (_host, _options, cb) => cb(failure));
     expect(done).toHaveBeenLastCalledWith(failure);
   });
   it("never follows a redirect or prints the error body", async () => {
@@ -111,5 +113,70 @@ describe("Worker IP guidance", () => {
     expect(result.code).toBe(2);
     expect(result.stderr).not.toContain("not-a-real-secret");
     expect(query).not.toHaveBeenCalled();
+  });
+});
+
+describe("domestic-only egress", () => {
+  it.each(["美国 加利福尼亚", "中国 广东 香港", "中国 台湾", "香港", "中国", "未知", "中国 澳门"])(
+    "does not recommend %s",
+    async (region) => {
+      const req = response(["当前 IP：1.1.1.1  来自于：" + region]);
+      const result = await run(() => installerIPv4(req));
+      expect(result.code).toBe(1);
+      expect(result.stdout).toBe("");
+      expect(result.stderr).not.toContain("1.1.1.1");
+      expect(result.stderr).toContain("MAINLAND_UNCONFIRMED");
+      expect(req).toHaveBeenCalledTimes(1);
+    },
+  );
+  it("does not output the raw response or follow an injected link", async () => {
+    const req = response(["当前 IP：1.1.1.1  来自于：中国 广东\nfake"]);
+    await expect(installerIPv4(req)).rejects.toMatchObject({ code: "INVALID_IP_RESPONSE" });
+    expect(req).toHaveBeenCalledTimes(1);
+  });
+  function virtual(data, code = "VIRTUAL_DNS") {
+    return vi
+      .fn()
+      .mockImplementationOnce(() => {
+        const emitter = new EventEmitter();
+        void Promise.resolve().then(() =>
+          emitter.emit("error", Object.assign(new Error("blocked"), { code })),
+        );
+        return emitter;
+      })
+      .mockImplementationOnce(response([data]))
+      .mockImplementationOnce(response(["当前 IP：1.1.1.1  来自于：中国 广东 深圳"]));
+  }
+  it("only uses AliDNS on virtual DNS, retaining IPIP TLS and pinning both addresses", async () => {
+    const req = virtual(JSON.stringify({ Status: 0, Answer: [{ type: 1, data: "2.2.2.2" }] }));
+    const log = vi.fn();
+    expect(await installerIPv4(req, log)).toEqual({ ipv4: "1.1.1.1", virtualDns: true });
+    expect(log).toHaveBeenCalledWith(expect.objectContaining({ code: "VIRTUAL_DNS" }));
+    expect(req.mock.calls.map((args) => args[0])).toEqual([
+      "https://myip.ipip.net/",
+      "https://dns.alidns.com/resolve?name=myip.ipip.net&type=A",
+      "https://myip.ipip.net/",
+    ]);
+    for (const [index, ip] of [
+      [1, "223.5.5.5"],
+      [2, "2.2.2.2"],
+    ]) {
+      const done = vi.fn();
+      req.mock.calls[index][1].lookup("", {}, done);
+      expect(done).toHaveBeenCalledWith(null, ip, 4);
+    }
+  });
+  it.each(["169.254.169.254", "127.0.0.1", "198.18.0.1", "10.2.1.1"])(
+    "refuses unsafe AliDNS target %s",
+    async (ip) => {
+      const req = virtual(JSON.stringify({ Status: 0, Answer: [{ type: 1, data: ip }] }));
+      await expect(installerIPv4(req)).rejects.toMatchObject({ operation: "alidns" });
+      expect(req).toHaveBeenCalledTimes(2);
+    },
+  );
+  it("refuses nonpublic DNS addresses without calling another service", async () => {
+    const req = virtual("", "NON_PUBLIC_DNS");
+    await expect(installerIPv4(req)).rejects.toMatchObject({ code: "NON_PUBLIC_DNS" });
+    expect(req).toHaveBeenCalledTimes(1);
   });
 });

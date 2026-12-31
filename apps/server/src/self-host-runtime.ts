@@ -59,9 +59,9 @@ const pairedPage = devicePage(
   `
 <p>首次存草稿前，请确认微信公众号的 IP 白名单。已配置且网络没变，可以直接回到 DxC。</p>
 <ol><li><strong>查询 Docker 的出口 IP</strong>
-<p>在运行 Docker 的电脑或 VPS 上，进入部署目录，执行下面的命令。它会访问 ipify，对方会看到出口 IP，命令不读取公众号密钥。</p>
-<code>docker compose exec -T worker node wechat-ip.mjs</code>
-<p>复制单独一行的 IPv4 地址。若使用 VPN、代理或分流，请先核对微信实际看到的出口。</p></li>
+<p>本机部署时，回到 WorkBuddy 或你的 AI 助手，使用本机安装助手说：</p>
+<blockquote>请查这个实例的微信出口 IP。我同意用国内 IPIP 查询，遇虚拟 DNS 可用阿里公共 DNS 解析。</blockquote>
+<p>查询服务会看到出口，结果也会显示在对话中。VPS 请在服务器侧核对。只复制确认过的公网 IPv4。若使用 VPN、代理或分流，先核对微信实际看到的出口。</p></li>
 <li><strong>在微信后台新增 IP</strong>
 <p><a href="https://developers.weixin.qq.com/platform/" target="_blank" rel="noopener noreferrer">打开微信开发者平台</a>，扫码进入“我的业务”，选择目标公众号。在“开发密钥”中找到“IP 白名单”，点击修改。</p>
 <p>保留现有地址，另起一行只填刚确认的 IP，保存并按提示完成管理员确认。</p></li>

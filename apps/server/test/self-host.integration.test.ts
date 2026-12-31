@@ -119,7 +119,9 @@ describe.skipIf(!mongo)("自托管工作流", () => {
             expect(approved.headers.get("cache-control")).toBe("no-store");
             expect(approved.headers.get("content-security-policy")).toContain("default-src 'none'");
             const html = await approved.text();
-            expect(html).toContain("docker compose exec -T worker node wechat-ip.mjs");
+            expect(html).toContain("WorkBuddy");
+            expect(html).toContain("国内 IPIP");
+            expect(html).not.toContain("docker compose");
             expect(html).toContain('href="https://developers.weixin.qq.com/platform/"');
             expect(html).toContain("IP 白名单");
             expect(html).not.toContain(pairingCode);

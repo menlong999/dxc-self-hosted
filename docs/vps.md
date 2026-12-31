@@ -158,7 +158,7 @@ curl -fsS http://127.0.0.1:8787/health/ready
 ## 6. 在微信后台添加出口 IP
 
 优先从云服务商控制台核实固定出口。若允许访问第三方查 IP 服务，可在 VPS 的部署目录执行下面的命令，
-从 Worker 容器向 [ipify](https://www.ipify.org/) 查询公网 IPv4。该服务会看到出口 IP，命令不发送公众号凭据。
+从 Worker 容器向 [国内 IPIP](https://myip.ipip.net/) 查询公网 IPv4。检测到虚拟 DNS 时使用阿里公共 DNS 解析同一域名。查询服务能看到出口 IP，不接收公众号凭据。只展示可识别为中国大陆的地址，海外 VPS 请先确认到微信的实际线路。
 
 ```sh
 docker compose exec -T worker node wechat-ip.mjs
