@@ -11,6 +11,7 @@ import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 
 import { normalizeLogicalAssetPath } from "./asset-path.js";
+import { visitArticleBlocks } from "./reader-text.js";
 
 const dxcArticleMetadataSchema = z
   .object({
@@ -175,7 +176,7 @@ function collectInlineImages(marked: Marked, tokens: readonly Token[]): readonly
   const paths: string[] = [];
   const seen = new Set<string>();
 
-  void marked.walkTokens([...tokens], (token) => {
+  visitArticleBlocks(marked, tokens, (token) => {
     if (!isImageToken(token)) {
       return;
     }

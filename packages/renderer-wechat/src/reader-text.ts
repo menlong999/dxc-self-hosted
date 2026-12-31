@@ -1,4 +1,14 @@
-import { type Token, type Tokens } from "marked";
+import type { Marked, Token, Tokens } from "marked";
+
+// Marked concatenates callback results, including undefined, into one array.
+// Discard results one block at a time so a long article never copies all preceding blocks.
+export function visitArticleBlocks(
+  marked: Marked,
+  tokens: readonly Token[],
+  visit: (token: Token) => void,
+): void {
+  for (const block of tokens) void marked.walkTokens([block], visit);
+}
 
 const MANUAL_REFERENCE_HEADINGS = new Set(["官方资料", "参考资料", "参考链接"]);
 const GENERATED_HTML_ENTITY = /&(?:amp|apos|gt|lt|nbsp|quot|#39);/gu;

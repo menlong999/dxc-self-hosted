@@ -7,6 +7,23 @@
 一个实例服务一位管理员和一个公众号。创作电脑运行 `dxc-self-hosted` CLI 和 14 个 Skill。
 Docker Compose 运行 Server、Worker 和 MongoDB。无需注册 DxC 账号、购买订阅或接入微信第三方平台。
 
+## 家里没有固定公网 IP，怎么部署？
+
+**推荐用一台有固定公网 IPv4 出口的 VPS，1 核、2 GB 内存、20 GB SSD 起步。**
+在电脑上构建镜像，VPS 只运行服务。家里可以使用动态 IP、共享宽带或手机热点。
+这是个人轻量使用的选购建议，真实占用随文章和图片规模变化。
+
+**[按图文草稿流程配置 VPS、微信白名单、HTTPS 和设备配对](docs/vps.md)**
+
+| 在哪里 | 需要做什么 |
+| --- | --- |
+| 创作电脑 | 安装 CLI 和 Skill，构建镜像，用 HTTPS 访问自己的 VPS |
+| VPS | 运行 Server、Worker、MongoDB，保管公众号 AppSecret 和素材 |
+| 公众号后台 | 核对开发接口权限，把 Worker 访问微信时用的固定公网出口 IP 加入 IP 白名单 |
+
+下面是同一台电脑运行所有服务，或在有充足编译资源的服务器上从源码构建的方式。
+小 VPS 请使用上面的镜像导入步骤。
+
 ## 部署前先确认
 
 - 在公众号后台核对本账号的开发接口权限。需要能获取 access token、上传正文图片和永久封面素材、
@@ -18,9 +35,11 @@ Docker Compose 运行 Server、Worker 和 MongoDB。无需注册 DxC 账号、�
 
 ## 1. 在创作电脑安装
 
-在干净的源码目录执行。CLI 与托管版命令分开，下面使用本地构建的 npm 安装包。
+使用 Git 下载源码并生成本地 npm 安装包。CLI 与托管版的命令分开。已有源码时直接进入仓库目录。
 
 ```sh
+git clone https://github.com/menlong999/dxc-self-hosted.git
+cd dxc-self-hosted
 pnpm install --frozen-lockfile --registry=https://registry.npmjs.org/
 pnpm run package:cli
 npm install --global --registry=https://registry.npmjs.org/ ./.artifacts/deployxai-dxc-self-hosted-*.tgz

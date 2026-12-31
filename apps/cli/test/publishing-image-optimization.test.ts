@@ -225,7 +225,7 @@ dxc:
         from: "assets/visuals/transparent-body.png",
         role: "inline",
       });
-      expect(await readFile(originalPath)).toEqual(originalInline);
+      expect((await readFile(originalPath)).equals(originalInline)).toBe(true);
 
       const planSource = await readFile(visualPlanFile, "utf8");
       const frontmatter = parseYaml(/^---\n([\s\S]*?)\n---/u.exec(planSource)?.[1] ?? "") as {
@@ -291,7 +291,7 @@ dxc:
         role: "cover",
       });
       expect(result.data.mutations[0]?.afterBytes).toBeLessThan(5 * 1024 * 1024);
-      expect(await readFile(originalPath)).toEqual(original);
+      expect((await readFile(originalPath)).equals(original)).toBe(true);
       const plan = parseYaml(
         /^---\n([\s\S]*?)\n---/u.exec(await readFile(visualPlanFile, "utf8"))?.[1] ?? "",
       ) as { coverAsset: string; coverSha256: string };
@@ -333,7 +333,7 @@ dxc:
         optimizePublishingImages({ projectDirectory: root, visualPlanFile }),
       ).rejects.toMatchObject({ code: "DXC_PUBLISHING_IMAGE_OPTIMIZATION_INVALID" });
       expect(await readFile(visualPlanFile, "utf8")).toBe(symlinkPlan);
-      expect(await readFile(outsideFile)).toEqual(await readFile(coverFixture));
+      expect((await readFile(outsideFile)).equals(await readFile(coverFixture))).toBe(true);
     } finally {
       await rm(root, { force: true, recursive: true });
     }
@@ -365,7 +365,7 @@ dxc:
       await writeFile(visualPlanFile, initialPlan);
       const repeated = await optimizePublishingImages({ projectDirectory: root, visualPlanFile });
       expect(repeated.data.mutations[0]?.to).toBe(derivative);
-      expect(await readFile(derivativePath)).toEqual(expectedDerivative);
+      expect((await readFile(derivativePath)).equals(expectedDerivative)).toBe(true);
       expect(await readFile(visualPlanFile, "utf8")).toBe(firstPlan);
 
       const conflictingBytes = await readFile(coverFixture);
@@ -375,7 +375,7 @@ dxc:
         optimizePublishingImages({ projectDirectory: root, visualPlanFile }),
       ).rejects.toMatchObject({ code: "DXC_PUBLISHING_IMAGE_OPTIMIZATION_CONFLICT" });
       expect(await readFile(visualPlanFile, "utf8")).toBe(initialPlan);
-      expect(await readFile(derivativePath)).toEqual(conflictingBytes);
+      expect((await readFile(derivativePath)).equals(conflictingBytes)).toBe(true);
     } finally {
       await rm(root, { force: true, recursive: true });
     }
@@ -406,7 +406,7 @@ dxc:
       ).rejects.toMatchObject({ code: "DXC_PUBLISHING_IMAGE_OPTIMIZATION_INVALID" });
 
       expect(await readFile(visualPlanFile, "utf8")).toBe(initialPlan);
-      expect(await readFile(path.join(assetsDirectory, "first.png"))).toEqual(original);
+      expect((await readFile(path.join(assetsDirectory, "first.png"))).equals(original)).toBe(true);
       expect(await readdir(path.join(assetsDirectory, "optimized"))).toHaveLength(1);
       expect(await readFile(visualPlanFile, "utf8")).not.toContain("assets/visuals/optimized/");
     } finally {

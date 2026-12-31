@@ -29,6 +29,7 @@ import {
   plainWechatTokenText,
   readerVisibleTextFromWechatHtml,
   stripObsidianCalloutMarkers,
+  visitArticleBlocks,
   withoutManualWechatReferences,
 } from "./reader-text.js";
 import { hasForbiddenWechatHtml, sanitizeWechatHtml } from "./sanitize.js";
@@ -244,7 +245,7 @@ function observeTokens(marked: Marked, tokens: readonly Token[]): RenderObservat
   let unsafeImageCount = 0;
   let unsafeLinkCount = 0;
 
-  void marked.walkTokens([...tokens], (token) => {
+  visitArticleBlocks(marked, tokens, (token) => {
     if (isLinkToken(token)) {
       if (isExternalHttpUrl(token.href)) {
         if (!seenLinks.has(token.href)) {

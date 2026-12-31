@@ -1,6 +1,6 @@
 # 个人版运维指南
 
-[安装](../README.md) · [工作流](architecture.md) · [个人自托管决策](decisions/0047-personal-self-hosted.md)
+[小型 VPS 首次部署](vps.md) · [本机安装](../README.md) · [工作流](architecture.md) · [个人自托管决策](decisions/0047-personal-self-hosted.md)
 
 ## 升级和恢复
 

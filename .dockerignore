@@ -105,6 +105,7 @@
 !docs/architecture.md
 !docs/decisions/0047-personal-self-hosted.md
 !docs/fixtures/v0.3-workflow-start.json
+!docs/vps.md
 !eslint.config.mjs
 !fixtures/renderer/full.golden.html
 !fixtures/renderer/full.md
