@@ -25,20 +25,50 @@ import { FixedWindowRateLimiter } from "./rate-limit.js";
 import { MongoWechatBindingStore } from "./wechat/mongo-store.js";
 
 const pairingLifetimeMs = 10 * 60_000;
-const pairingPage = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>连接设备 · DxC 个人版</title>
+const pairingPolicy =
+  "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'";
+
+function devicePage(title: string, content: string): string {
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} · DxC 个人版</title>
 <style>body{font:16px/1.65 system-ui;color:#193638;background:#f3f6f2;margin:0;padding:10vh 20px}
-main{margin:auto;max-width:420px;background:white;padding:clamp(22px,5vw,44px);border-radius:18px;box-shadow:0 10px 50px #10372b0a}
+main{margin:auto;max-width:510px;background:white;padding:clamp(22px,5vw,44px);border-radius:18px;box-shadow:0 10px 50px #10372b0a}
 header{font-weight:650;color:#126751}h1{font-size:26px;line-height:1.25;margin:1.2em 0 .4em}p{color:#536867}
 form{margin:28px 0}label{font-weight:600}input,button{font:inherit;width:100%;box-sizing:border-box;border-radius:8px;padding:11px}
 input{margin:8px 0 16px;border:1px solid #98aca7}button{border:none;color:white;background:#116b55;cursor:pointer}
-small,a{font-size:13px;color:#496760}a{display:block;margin-top:20px}</style></head>
-<body><main><header>DxC · 个人自托管版</header><h1>连接创作设备</h1>
+small,footer{font-size:14px;color:#496760}footer{margin-top:24px}a{color:#116b55;text-underline-offset:3px}
+ol{padding-left:1.4em}li+li{margin-top:20px}li::marker{color:#116b55;font-weight:700}
+li p{margin:5px 0}code{display:block;font:14px/1.6 ui-monospace,monospace;overflow-wrap:anywhere;user-select:all;
+background:#edf5f0;border-radius:8px;padding:12px;margin-top:10px}</style></head>
+<body><main><header>DxC · 个人自托管版</header><h1>${title}</h1>
+${content}
+<footer><a href="/source" download>下载此版本源码 · AGPL-3.0-only</a></footer></main></body></html>`;
+}
+
+const pairingPage = devicePage(
+  "连接创作设备",
+  `
 <p>只批准你刚刚在自己电脑上发起的连接。配对后，这台设备可以查看预览并管理公众号草稿。</p>
 <form method="post"><label>一次性配对码<input name="code" type="password" autocomplete="off" required minlength="64" maxlength="64" pattern="[a-f0-9]{64}"></label>
 <button type="submit">批准连接</button></form>
 <small>配对码自生成起 10 分钟内有效，使用一次后失效。请勿在这里输入公众号 AppSecret。</small>
-<a href="/source" download>下载此版本源码 · AGPL-3.0-only</a></main></body></html>`;
+`,
+);
+const pairedPage = devicePage(
+  "设备已连接",
+  `
+<p>首次存草稿前，请确认微信公众号的 IP 白名单。已配置且网络没变，可以直接回到 DxC。</p>
+<ol><li><strong>查询 Docker 的出口 IP</strong>
+<p>在运行 Docker 的电脑或 VPS 上，进入部署目录，执行下面的命令。它会访问 ipify，对方会看到出口 IP，命令不读取公众号密钥。</p>
+<code>docker compose exec -T worker node wechat-ip.mjs</code>
+<p>复制单独一行的 IPv4 地址。若使用 VPN、代理或分流，请先核对微信实际看到的出口。</p></li>
+<li><strong>在微信后台新增 IP</strong>
+<p><a href="https://developers.weixin.qq.com/platform/" target="_blank" rel="noopener noreferrer">打开微信开发者平台</a>，扫码进入“我的业务”，选择目标公众号。在“开发密钥”中找到“IP 白名单”，点击修改。</p>
+<p>保留现有地址，另起一行只填刚确认的 IP，保存并按提示完成管理员确认。</p></li>
+<li><strong>回到 DxC 验证</strong>
+<p>配对成功只代表设备已连接。存第一篇草稿时先看预览，确认后核对回读结果。若微信返回 40164，请重新核对出口和白名单。</p></li></ol>
+<a href="https://github.com/menlong999/dxc-self-hosted/blob/main/docs/wechat-ip.md" target="_blank" rel="noopener noreferrer">查不到 IP、换了网络或地址不一致怎么办？</a>`,
+);
 
 type Config = ReturnType<typeof loadSelfHostConfig>;
 type Instance = { _id: string; appId: string };
@@ -148,10 +178,7 @@ function registerPairing(
     return reply
       .header("Cache-Control", "no-store")
       .header("Referrer-Policy", "no-referrer")
-      .header(
-        "Content-Security-Policy",
-        "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'",
-      )
+      .header("Content-Security-Policy", pairingPolicy)
       .type("text/html; charset=utf-8")
       .send(pairingPage);
   });
@@ -215,7 +242,10 @@ function registerPairing(
           tenantId: config.tenantId,
           userId: config.userId,
         });
-        return reply.type("text/plain; charset=utf-8").send("设备已连接，可以回到 DxC 继续。");
+        return reply
+          .header("Content-Security-Policy", pairingPolicy)
+          .type("text/html; charset=utf-8")
+          .send(pairedPage);
       } catch (error) {
         if (!(error instanceof IdentityError)) throw error;
         logHttpFailure(request, error.statusCode, error);

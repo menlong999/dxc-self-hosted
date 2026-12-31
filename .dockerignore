@@ -106,6 +106,7 @@
 !docs/decisions/0047-personal-self-hosted.md
 !docs/fixtures/v0.3-workflow-start.json
 !docs/vps.md
+!docs/wechat-ip.md
 !eslint.config.mjs
 !fixtures/renderer/full.golden.html
 !fixtures/renderer/full.md
@@ -182,6 +183,8 @@
 !scripts/npm-executable.test.mjs
 !scripts/skill-content-methods.test.mjs
 !scripts/verify-cli-package-install.mjs
+!scripts/wechat-ip.mjs
+!scripts/wechat-ip.test.mjs
 !skills/.dxc-cli-invocation.template.md
 !skills/dxc-article-outline/SKILL.md
 !skills/dxc-article-outline/agents/openai.yaml

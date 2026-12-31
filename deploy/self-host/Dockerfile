@@ -32,6 +32,7 @@ WORKDIR /app
 RUN install -d -o node -g node -m 0700 /var/lib/dxc/assets
 COPY --from=production /app/ ./
 COPY --from=compile /app/source.tar.gz /app/LICENSE /app/THIRD_PARTY_NOTICES.md ./
+COPY --from=compile /app/scripts/wechat-ip.mjs ./wechat-ip.mjs
 COPY --from=compile /app/apps/server/dist ./apps/server/dist
 COPY --from=compile /app/apps/worker/dist ./apps/worker/dist
 COPY --from=compile /app/packages/config/dist ./packages/config/dist

@@ -7,7 +7,25 @@
 一个实例服务一位管理员和一个公众号。创作电脑运行 `dxc-self-hosted` CLI 和 14 个 Skill。
 Docker Compose 运行 Server、Worker 和 MongoDB。无需注册 DxC 账号、购买订阅或接入微信第三方平台。
 
-## 家里没有固定公网 IP，怎么部署？
+## 在自己电脑上用，先查 IP、填微信白名单
+
+家里没有独立公网 IP 也可以试用。只在本机使用时，无需向公网开放端口。
+微信核对的是 **Docker 里的 Worker 请求微信时使用的公网出口 IP**。
+
+1. **查出口**。还没安装时，可在这台电脑上[点开查看浏览器的 IPv4](https://api.ipify.org/)。
+   Docker 启动后，从部署目录执行下方命令复核。两种方式都会访问 ipify，查询服务会看到出口 IP。
+2. **填白名单**。登录[微信开发者平台](https://developers.weixin.qq.com/platform/)，进入「我的业务」→ 目标公众号 →
+   「基础信息」→「开发密钥」→「IP 白名单」。保留已有条目，新增确认过的 IP，保存并按提示完成管理员确认。
+3. **验证**。设备配对后，首次明确确认存草稿时检查微信回读结果。换网络或出现 40164 时重新核对出口。
+
+```sh
+docker compose exec -T worker node wechat-ip.mjs
+```
+
+只复制单独一行的 IPv4。不要填 `127.0.0.1`、Wi-Fi 内网地址或端口。使用 VPN、代理或分流时，先核对微信实际看到的出口。
+**[查看逐步操作、填写位置和常见问题](docs/wechat-ip.md)**
+
+## 出口经常变，怎么省去反复改白名单？
 
 **推荐用一台有固定公网 IPv4 出口的 VPS，1 核、2 GB 内存、20 GB SSD 起步。**
 在电脑上构建镜像，VPS 只运行服务。家里可以使用动态 IP、共享宽带或手机热点。
@@ -53,7 +71,7 @@ dxc-self-hosted doctor --target codex --json
 已有同名 Skill 时，先保留自己的修改，也可为个人版指定独立目录，用 `--directory` 替换 `--target`。
 重新载入宿主。doctor 核对安装状态，图片生成、独立审校和浏览器能力需在宿主内确认。
 
-## 2. 在服务器构建和启动
+## 2. 在本机或服务器启动 Docker，核对出口
 
 在源码根目录执行一次初始化，妥善保管配置和密钥目录。
 
@@ -87,6 +105,9 @@ docker compose build server
 docker compose up -d --no-build --wait
 docker compose ps
 ```
+
+看到三个服务都显示 healthy 后，可以先完成配对，再按配对成功页的指引[核对出口 IP 并设置微信白名单](docs/wechat-ip.md)。
+如果先查 IP 再配对，注意配对码的 10 分钟有效期。
 
 ## 3. 配对和存草稿
 

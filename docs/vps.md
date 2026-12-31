@@ -161,12 +161,11 @@ curl -fsS http://127.0.0.1:8787/health/ready
 从 Worker 容器向 [ipify](https://www.ipify.org/) 查询公网 IPv4。该服务会看到出口 IP，命令不发送公众号凭据。
 
 ```sh
-docker compose exec -T worker node -e "fetch('https://api.ipify.org',{signal:AbortSignal.timeout(8000)}).then(r=>{if(!r.ok)throw Error(String(r.status));return r.text()}).then(console.log)"
+docker compose exec -T worker node wechat-ip.mjs
 ```
 
-在目标公众号的“开发密钥”区域找到“IP 白名单”，保留其他服务的有效条目，添加实际固定出口 IP，保存并按页面要求确认。
-有 NAT、分流代理、多出口或双栈时，查询结果仅供交叉核对。请确认去往 `api.weixin.qq.com` 的实际路由固定。
-如遇微信错误 40164，核对微信返回的调用 IP 与已保存白名单。不要尝试放开所有来源。
+按[微信白名单配置步骤](wechat-ip.md)核对目标账号并保留其他有效地址。Docker 部署在 VPS 上时，
+请在 VPS 的部署目录查询。家里电脑换网不影响 VPS 的出口。若微信报 40164，优先核对到微信的实际路由。
 
 ## 7. 在创作电脑连接和验证
 

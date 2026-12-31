@@ -112,7 +112,20 @@ describe.skipIf(!mongo)("自托管工作流", () => {
                 })
               ).status,
             ).toBe(403);
-            expect((await submit()).status).toBe(200);
+            const approved = await submit();
+            expect(approved.status).toBe(200);
+            expect(approved.headers.get("content-type")).toContain("text/html");
+            expect(approved.headers.get("referrer-policy")).toBe("no-referrer");
+            expect(approved.headers.get("cache-control")).toBe("no-store");
+            expect(approved.headers.get("content-security-policy")).toContain("default-src 'none'");
+            const html = await approved.text();
+            expect(html).toContain("docker compose exec -T worker node wechat-ip.mjs");
+            expect(html).toContain('href="https://developers.weixin.qq.com/platform/"');
+            expect(html).toContain("IP 白名单");
+            expect(html).not.toContain(pairingCode);
+            expect(html).not.toContain(parsed.pathname);
+            expect(html).not.toContain("<script");
+            expect(html).not.toContain("<form");
             expect((await submit()).status).toBe(410);
           }
           return true;

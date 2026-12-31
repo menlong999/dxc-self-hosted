@@ -1,6 +1,6 @@
 # 个人版运维指南
 
-[小型 VPS 首次部署](vps.md) · [本机安装](../README.md) · [工作流](architecture.md) · [个人自托管决策](decisions/0047-personal-self-hosted.md)
+[本机查出口和配置微信白名单](wechat-ip.md) · [小型 VPS 首次部署](vps.md) · [本机安装](../README.md) · [工作流](architecture.md) · [个人自托管决策](decisions/0047-personal-self-hosted.md)
 
 ## 升级和恢复
 
@@ -23,6 +23,7 @@
 | --- | --- |
 | 无法配对 | 检查实例时钟、配对码年龄和文件读取权限。浏览器地址与 DXC_PUBLIC_BASE_URL 同源。重新生成后要重建 server 容器以刷新文件挂载 |
 | Worker 不健康 | 确认 Server 已就绪，AppID 与原实例一致，Worker 能读取 AppSecret，MongoDB 和素材卷可用 |
+| 微信返回 40164 | 在运行 Docker 的机器上[重新查出口并核对白名单](wechat-ip.md)，检查是否换网、重拨或启用了代理 |
 | 微信拒绝访问 | 在公众号后台对照错误码、接口权限和实际出口白名单。更换同一账号的 AppSecret 后重建 worker 容器 |
 | 安装与宿主不一致 | 检查 PATH 中的 dxc-self-hosted、版本及所选宿主目录。不要让托管版和个人版 Skill 覆盖彼此 |
 | 草稿写入结果未知 | 保留原项目和实例，按当前任务提示只读核验。不要通过重装、恢复旧备份或切换账号补发 |
