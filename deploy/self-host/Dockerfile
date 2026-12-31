@@ -21,7 +21,7 @@ FROM manifests AS build
 RUN pnpm --filter @dxc/self-host-workspace --filter @dxc/server... --filter @dxc/worker... install --frozen-lockfile --registry=https://registry.npmjs.org/
 FROM build AS compile
 COPY . .
-RUN node scripts/check-source.mjs --archive && pnpm exec tsc -b apps/server apps/worker
+RUN --network=none node scripts/check-source.mjs --archive && ./node_modules/.bin/tsc -b apps/server apps/worker
 
 FROM manifests AS production
 RUN pnpm --filter @dxc/server... --filter @dxc/worker... install --prod --frozen-lockfile --registry=https://registry.npmjs.org/
