@@ -6,8 +6,8 @@
 ```text
 创作电脑                             你的 VPS                                  微信
 Codex / WorkBuddy
-  └─ 14 个 Skill + CLI ── HTTPS ──→ 反向代理 → Server ──→ MongoDB、素材卷
-                                                 Worker ── 固定公网出口 ──→ 公众号接口
+  └─ 14 个 Skill + CLI ── HTTPS ──→ 反向代理 → DxC 容器 ──→ SQLite、素材
+                                             └─ 后台进程 Worker ── 固定公网出口 ──→ 公众号接口
 ```
 
 ## 1. 选购服务器
@@ -16,15 +16,16 @@ Codex / WorkBuddy
 
 | 项目 | 起步建议 | 选购时核对 |
 | --- | --- | --- |
-| CPU | 1 vCPU | 优先选支持 AVX 的 x86_64。ARM 需要 ARMv8.2-A 或更高，见 [MongoDB CPU 要求](https://www.mongodb.com/docs/manual/administration/production-notes/) |
+| CPU | 1 vCPU | 选择与构建镜像一致的 x86_64 或 ARM64 |
 | 内存 | 2 GB | 给系统、Docker、反向代理和数据库留余量。1 GB 整机未验证 |
 | 磁盘 | 20 GB SSD | 系统盘也存镜像、数据库和素材，经常用大图建议 40 GB 起。另做异机备份 |
 | 网络 | 固定公网 IPv4 出口 | 优先选独享且进出站同 IP 的 VPS。向供应商确认重启后地址是否保留，有无共享 NAT 或多个出口 |
 | 系统 | Ubuntu 24.04 LTS 64 位 | 使用 [Docker Engine 和 Compose 插件](https://docs.docker.com/engine/install/ubuntu/)，服务器无需安装 Node.js 或 AI 模型 |
 
-以上是选购建议。用 ARM64 本机 Docker 测试时，三个容器共限制 1 核、864 MiB 内存，
-单个图文样例通过了启动、配对和带图预览。数据库容器峰值触及 448 MiB 上限。
-测试未含宿主系统、代理、真实微信请求和长期运行负载。若要在 VPS 上编译，建议留更多内存或改用下面的电脑构建方案。
+单容器内置 SQLite，无须另配数据库。在 ARM64 本机 Docker 中，限制容器使用 1 核、384 MiB 内存，
+一次测试完成了启动、配对和带封面及正文图片的预览，容器空闲约 105 MiB，观察到的峰值约 138 MiB。
+这些数据不含宿主系统、反向代理、构建过程或真实微信请求，未验证整机最低内存与长期负载。
+若在 VPS 上编译，请留更多内存或使用下文的电脑构建方案。
 
 ## 2. 先分清三个地址
 
@@ -54,7 +55,7 @@ docker compose version
 ```
 
 将域名解析到 VPS。对外提供 HTTPS，限制 SSH 管理来源。默认应用只监听宿主机的
-`127.0.0.1:8787`，保持 8787 和 MongoDB 的 27017 不对公网开放。
+`127.0.0.1:8787`，保持 8787 不对公网开放。
 
 已有 HTTPS 反向代理时，使用独立域名根路径，转发到 `127.0.0.1:8787`，保留 Host 和 Origin，
 允许上传素材并转发 `/source`。不要记录含配对或预览凭据的路径、查询参数、请求头和请求体。
@@ -118,7 +119,6 @@ mkdir -m 700 ~/dxc-self-hosted
 cd ~/dxc-self-hosted
 tar -xzf ~/dxc-config.tar.gz
 docker image load -i ~/dxc-image.tar.gz
-docker pull mongo:8.0
 cp -n .env.example .env
 mkdir -m 700 secrets
 nano .env
@@ -138,7 +138,7 @@ DXC_IMAGE=dxc-self-hosted:personal
 ```
 
 用服务器上的编辑器将 AppSecret 原文单独保存为一行，不加引号、变量名或空格，不粘贴到聊天或命令行。
-配对码只挂载给 Server，公众号密钥只挂载给 Worker。密钥文件允许容器内非 root 用户读取，
+容器内两个独立系统用户分别读取配对码和公众号密钥。密钥文件允许容器内非 root 用户读取，
 父目录保持 0700，不能共享给其他用户。
 
 ```sh
@@ -152,16 +152,16 @@ docker compose ps
 curl -fsS http://127.0.0.1:8787/health/ready
 ```
 
-三项服务应显示 healthy。这里仅需导入的镜像和 Compose 文件，始终加 `--no-build`。
+只应有 `dxc` 一个服务且显示 healthy。这里仅需导入的镜像和 Compose 文件，始终加 `--no-build`。
 服务器上只有配置包时不能运行源码构建命令。健康检查只说明服务启动。
 
 ## 6. 在微信后台添加出口 IP
 
 优先从云服务商控制台核实固定出口。若允许访问第三方查 IP 服务，可在 VPS 的部署目录执行下面的命令，
-从 Worker 容器向 [国内 IPIP](https://myip.ipip.net/) 查询公网 IPv4。检测到虚拟 DNS 时使用阿里公共 DNS 解析同一域名。查询服务能看到出口 IP，不接收公众号凭据。只展示可识别为中国大陆的地址，海外 VPS 请先确认到微信的实际线路。
+以容器内 Worker 的身份向 [国内 IPIP](https://myip.ipip.net/) 查询公网 IPv4。检测到虚拟 DNS 时使用阿里公共 DNS 解析同一域名。查询服务能看到出口 IP，不接收公众号凭据。只展示可识别为中国大陆的地址，海外 VPS 请先确认到微信的实际线路。
 
 ```sh
-docker compose exec -T worker node wechat-ip.mjs
+docker compose exec -T --user 10001:1000 dxc node wechat-ip.mjs
 ```
 
 按[微信白名单配置步骤](wechat-ip.md)核对目标账号并保留其他有效地址。Docker 部署在 VPS 上时，
@@ -181,7 +181,7 @@ dxc-self-hosted auth status --json
 
 ```sh
 (umask 077 && openssl rand -hex 32 > secrets/pairing-code.new && chmod 0444 secrets/pairing-code.new && mv -f secrets/pairing-code.new secrets/pairing-code)
-docker compose up -d --no-build --force-recreate --wait server
+docker compose up -d --no-build --force-recreate --wait dxc
 ```
 
 设备连接成功后，用一篇无敏感内容、带封面和正文图片的文章做首次验证。在宿主里提出“保留原文，准备公众号草稿”。

@@ -3,21 +3,17 @@ import { copyFile, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-import { MongoClient } from "mongodb";
 import { describe, expect, it } from "vitest";
 
 import { WechatCli } from "../../cli/src/wechat.js";
 import { runWechatDraftWorker } from "../../worker/src/wechat-draft-runtime.js";
 import { createSelfHostServer } from "../src/self-host-runtime.js";
 
-const mongo = process.env["DXC_SELF_HOST_TEST_MONGODB_URI"];
-if (mongo && !/^mongodb:\/\/127\.0\.0\.1:\d{1,5}\/?$/u.test(mongo))
-  throw new Error("Only a local temporary test MongoDB is allowed");
 const baseUrl = "http://127.0.0.1:8787";
 const pairingCode = randomBytes(32).toString("hex");
 const output = { writeStderr() {}, writeStdout() {} };
 
-describe.skipIf(!mongo)("自托管工作流", () => {
+describe("自托管工作流", () => {
   it("首次配对、预览、草稿确认、直连素材写入和草稿回读", async () => {
     const temporary = await mkdtemp(path.join(os.tmpdir(), "dxc-self-host-test-"));
     const pairingFile = path.join(temporary, "pairing");
@@ -51,14 +47,13 @@ describe.skipIf(!mongo)("自托管工作流", () => {
     const environment = {
       DXC_ASSET_DIRECTORY: path.join(temporary, "assets"),
       DXC_LOG_LEVEL: "silent",
-      DXC_MONGODB_DATABASE: `dxc_self_hosted_${randomBytes(8).toString("hex")}`,
-      DXC_MONGODB_URI: mongo!,
+      DXC_SQLITE_FILE: path.join(temporary, "instance.sqlite"),
       DXC_PAIRING_CODE_FILE: pairingFile,
       DXC_PUBLIC_BASE_URL: baseUrl,
       DXC_WECHAT_APP_ID: "wx0000000000000000",
       DXC_WECHAT_APP_SECRET_FILE: appSecretFile,
     };
-    const { server } = await createSelfHostServer(environment);
+    let { server } = await createSelfHostServer(environment);
     const stop = new AbortController();
     let worker: Promise<void> | undefined;
 
@@ -208,6 +203,8 @@ describe.skipIf(!mongo)("自托管工作流", () => {
         { ...confirmation, selectionRevision: viewed.selectionRevision },
         output,
       );
+      await server.close();
+      ({ server } = await createSelfHostServer(environment));
       const repeated = await client.createDraft(
         { ...confirmation, selectionRevision: viewed.selectionRevision },
         output,
@@ -272,12 +269,6 @@ describe.skipIf(!mongo)("自托管工作流", () => {
         await worker;
       } finally {
         await server.close();
-        const database = new MongoClient(mongo!);
-        try {
-          await database.db(environment.DXC_MONGODB_DATABASE).dropDatabase();
-        } finally {
-          await database.close();
-        }
         await rm(temporary, { recursive: true, force: true });
       }
     }

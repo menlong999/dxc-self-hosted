@@ -14,7 +14,8 @@ import {
   wechatTemplateIdSchema,
   wechatAuthorFits,
 } from "@dxc/contracts";
-import { type Collection, type Db, type Document, MongoClient } from "mongodb";
+import type { InstanceDatabase } from "@dxc/instance-store";
+import { timestamp, isDuplicateKeyError, absent, present } from "@dxc/instance-store";
 import { z } from "zod";
 
 import type {
@@ -40,9 +41,9 @@ import { PublishingStoreConflictError } from "./model.js";
 const uploadDocumentSchema = z
   .object({
     _id: z.uuid(),
-    cleanupAt: z.date(),
-    createdAt: z.date(),
-    expiresAt: z.date(),
+    cleanupAt: timestamp,
+    createdAt: timestamp,
+    expiresAt: timestamp,
     fileName: z.string().min(1).max(160),
     kind: publishingUploadKindSchema,
     mediaType: publishingUploadMediaTypeSchema,
@@ -56,7 +57,7 @@ const uploadDocumentSchema = z
     status: z.enum(["PENDING", "UPLOADED"]),
     tenantId: z.uuid(),
     tokenHash: z.string().regex(/^[a-f0-9]{64}$/u),
-    uploadedAt: z.date().optional(),
+    uploadedAt: timestamp.optional(),
     userId: z.uuid(),
   })
   .strict();
@@ -84,7 +85,7 @@ const articleDocumentSchema = z
     coverMediaType: z.enum(["image/jpeg", "image/png"]),
     coverObjectKey: z.string().min(1),
     coverWidth: z.number().int().positive().max(12_000),
-    createdAt: z.date(),
+    createdAt: timestamp,
     inlineAssets: z.array(storedInlineAssetSchema).max(20).default([]),
     sourceHash: z.string().regex(/^[a-f0-9]{64}$/u),
     sourceMediaType: z.enum(["text/markdown", "text/plain"]),
@@ -110,7 +111,7 @@ const snapshotDocumentSchema = z
     coverHash: z.string().regex(/^[a-f0-9]{64}$/u),
     coverMediaType: z.enum(["image/jpeg", "image/png"]),
     coverObjectKey: z.string().min(1),
-    createdAt: z.date(),
+    createdAt: timestamp,
     digest: publishingDigestSchema,
     htmlHash: z.string().regex(/^[a-f0-9]{64}$/u),
     htmlObjectKey: z.string().min(1),
@@ -129,8 +130,8 @@ const snapshotDocumentSchema = z
 const previewDocumentSchema = z
   .object({
     _id: z.uuid(),
-    cleanupAt: z.date(),
-    expiresAt: z.date(),
+    cleanupAt: timestamp,
+    expiresAt: timestamp,
     rootSnapshotId: z.uuid().optional(),
     snapshotId: z.uuid(),
     tenantId: z.uuid(),
@@ -142,14 +143,14 @@ const previewDocumentSchema = z
 const previewSelectionDocumentSchema = z
   .object({
     _id: z.string().min(1),
-    createdAt: z.date(),
+    createdAt: timestamp,
     revision: z.number().int().nonnegative().optional(),
     rootSnapshotId: z.uuid(),
     selectedSnapshotId: z.uuid(),
     tenantId: z.uuid(),
-    updatedAt: z.date(),
+    updatedAt: timestamp,
     userId: z.uuid(),
-    viewedAt: z.date().optional(),
+    viewedAt: timestamp.optional(),
   })
   .strict();
 
@@ -158,7 +159,7 @@ const approvalDocumentSchema = z
     bindingVersion: z.uuid().optional(),
     _id: z.uuid(),
     accountId: z.uuid(),
-    confirmedAt: z.date(),
+    confirmedAt: timestamp,
     previewSelectionRevision: z.number().int().nonnegative().optional(),
     rootSnapshotId: z.uuid().optional(),
     snapshotHash: z.string().regex(/^[a-f0-9]{64}$/u),
@@ -176,7 +177,7 @@ const draftIntentDocumentSchema = z
     accountId: z.uuid(),
     approvalId: z.uuid(),
     coverMediaId: z.string().min(1).max(128).optional(),
-    createdAt: z.date(),
+    createdAt: timestamp,
     errorCode: z.string().min(1).optional(),
     errorMessage: z.string().min(1).max(300).optional(),
     idempotencyKeyHash: z.string().regex(/^[a-f0-9]{64}$/u),
@@ -184,13 +185,13 @@ const draftIntentDocumentSchema = z
     operation: publishingDraftOperationSchema.default("CREATE"),
     previousIntentId: z.uuid().optional(),
     requestHash: z.string().regex(/^[a-f0-9]{64}$/u),
-    reverifyRequestedAt: z.date().optional(),
+    reverifyRequestedAt: timestamp.optional(),
     snapshotHash: z.string().regex(/^[a-f0-9]{64}$/u),
     snapshotId: z.uuid(),
     status: publishingDraftStatusSchema,
     targetIntentId: z.uuid().optional(),
     tenantId: z.uuid(),
-    updatedAt: z.date(),
+    updatedAt: timestamp,
     userId: z.uuid(),
     verification: z
       .object({
@@ -270,73 +271,6 @@ const draftIntentDocumentSchema = z
       .optional(),
   })
   .strict();
-
-interface StringIdDocument extends Document {
-  readonly _id: string;
-}
-
-interface PublishingCollections {
-  readonly approvals: Collection<StringIdDocument>;
-  readonly articles: Collection<StringIdDocument>;
-  readonly intents: Collection<StringIdDocument>;
-  readonly previews: Collection<StringIdDocument>;
-  readonly previewSelections: Collection<StringIdDocument>;
-  readonly snapshots: Collection<StringIdDocument>;
-  readonly uploads: Collection<StringIdDocument>;
-}
-
-const indexMetadataSchema = z
-  .object({
-    collation: z.unknown().optional(),
-    expireAfterSeconds: z.number().optional(),
-    hidden: z.boolean().optional(),
-    key: z.record(z.string(), z.unknown()),
-    name: z.string(),
-    partialFilterExpression: z.unknown().optional(),
-    sparse: z.boolean().optional(),
-    unique: z.boolean().optional(),
-  })
-  .passthrough();
-
-function isMongoErrorCode(error: unknown, code: number): boolean {
-  return typeof error === "object" && error !== null && "code" in error && error.code === code;
-}
-
-function isLegacyArticleUniquenessIndex(index: z.infer<typeof indexMetadataSchema>): boolean {
-  const expectedFields = new Set(["tenantId", "sourceHash", "coverHash"]);
-  const keys = Object.keys(index.key);
-  return (
-    index.name === "tenantId_1_sourceHash_1_coverHash_1" &&
-    keys.length === expectedFields.size &&
-    keys.every((key) => expectedFields.has(key) && index.key[key] === 1) &&
-    index.unique === true &&
-    index.expireAfterSeconds === undefined &&
-    index.partialFilterExpression === undefined &&
-    index.sparse !== true &&
-    index.collation === undefined &&
-    index.hidden !== true
-  );
-}
-
-function isLegacyApprovalUniquenessIndex(index: z.infer<typeof indexMetadataSchema>): boolean {
-  const expectedFields = new Set(["tenantId", "userId", "snapshotId", "accountId"]);
-  const keys = Object.keys(index.key);
-  return (
-    index.name === "tenantId_1_userId_1_snapshotId_1_accountId_1" &&
-    keys.length === expectedFields.size &&
-    keys.every((key) => expectedFields.has(key) && index.key[key] === 1) &&
-    index.unique === true &&
-    index.expireAfterSeconds === undefined &&
-    index.partialFilterExpression === undefined &&
-    index.sparse !== true &&
-    index.collation === undefined &&
-    index.hidden !== true
-  );
-}
-
-function isDuplicateKeyError(error: unknown): boolean {
-  return typeof error === "object" && error !== null && "code" in error && error.code === 11_000;
-}
 
 function toUpload(value: z.infer<typeof uploadDocumentSchema>): StoredPublishingUpload {
   return {
@@ -487,48 +421,28 @@ function toIntent(value: z.infer<typeof draftIntentDocumentSchema>): StoredPubli
   };
 }
 
-export class MongoPublishingStore implements PublishingStore {
-  readonly #client: MongoClient;
-  readonly #collections: PublishingCollections;
+export class SqlitePublishingStore implements PublishingStore {
+  // The server owns the shared database connection.
+  close(): Promise<void> {
+    return Promise.resolve();
+  }
 
-  private constructor(client: MongoClient, database: Db) {
-    this.#client = client;
-    this.#collections = {
-      approvals: database.collection<StringIdDocument>("publishing_approvals"),
-      articles: database.collection<StringIdDocument>("publishing_articles"),
-      intents: database.collection<StringIdDocument>("wechat_draft_intents"),
-      previews: database.collection<StringIdDocument>("publishing_previews"),
-      previewSelections: database.collection<StringIdDocument>("publishing_preview_selections"),
-      snapshots: database.collection<StringIdDocument>("render_snapshots"),
-      uploads: database.collection<StringIdDocument>("publishing_uploads"),
+  readonly #tables;
+  constructor(database: InstanceDatabase) {
+    this.#tables = {
+      approvals: database.table("publishing_approvals"),
+      articles: database.table("publishing_articles"),
+      intents: database.table("wechat_draft_intents"),
+      previews: database.table("publishing_previews"),
+      previewSelections: database.table("publishing_preview_selections"),
+      snapshots: database.table("render_snapshots"),
+      uploads: database.table("publishing_uploads"),
     };
-  }
-
-  static async connect(uri: string, databaseName: string): Promise<MongoPublishingStore> {
-    const client = new MongoClient(uri, {
-      appName: "dxc-server-publishing",
-      serverSelectionTimeoutMS: 5_000,
-    });
-    try {
-      await client.connect();
-      const database = client.db(databaseName);
-      await database.command({ ping: 1 });
-      const store = new MongoPublishingStore(client, database);
-      await store.#ensureIndexes();
-      return store;
-    } catch (error) {
-      await client.close();
-      throw error;
-    }
-  }
-
-  async close(): Promise<void> {
-    await this.#client.close();
   }
 
   async createApproval(input: CreatePublishingApprovalRecord): Promise<StoredPublishingApproval> {
     try {
-      await this.#collections.approvals.updateOne(
+      await this.#tables.approvals.change(
         {
           _id: input.id,
           ...(input.bindingVersion ? { bindingVersion: input.bindingVersion } : {}),
@@ -541,7 +455,7 @@ export class MongoPublishingStore implements PublishingStore {
           userId: input.userId,
         },
         {
-          $setOnInsert: {
+          create: {
             _id: input.id,
             ...(input.bindingVersion ? { bindingVersion: input.bindingVersion } : {}),
             accountId: input.accountId,
@@ -554,7 +468,6 @@ export class MongoPublishingStore implements PublishingStore {
             userId: input.userId,
           },
         },
-        { upsert: true },
       );
     } catch (error) {
       if (!isDuplicateKeyError(error)) {
@@ -562,7 +475,7 @@ export class MongoPublishingStore implements PublishingStore {
       }
       throw new PublishingStoreConflictError("PUBLISHING_APPROVAL_CONFLICT");
     }
-    const document = await this.#collections.approvals.findOne({
+    const document = await this.#tables.approvals.get({
       _id: input.id,
       tenantId: input.tenantId,
     });
@@ -581,30 +494,26 @@ export class MongoPublishingStore implements PublishingStore {
       tenantId: input.tenantId,
     };
     try {
-      await this.#collections.articles.updateOne(
-        articleIdentity,
-        {
-          $setOnInsert: {
-            _id: input.id,
-            assetManifestHash: input.assetManifestHash,
-            coverCrop1To1: input.coverCrop1To1,
-            coverCrop235To1: input.coverCrop235To1,
-            coverHash: input.coverHash,
-            coverHeight: input.coverHeight,
-            coverMediaType: input.coverMediaType,
-            coverObjectKey: input.coverObjectKey,
-            coverWidth: input.coverWidth,
-            createdAt: input.createdAt,
-            inlineAssets: input.inlineAssets,
-            sourceHash: input.sourceHash,
-            sourceMediaType: input.sourceMediaType,
-            sourceObjectKey: input.sourceObjectKey,
-            tenantId: input.tenantId,
-            userId: input.userId,
-          },
+      await this.#tables.articles.change(articleIdentity, {
+        create: {
+          _id: input.id,
+          assetManifestHash: input.assetManifestHash,
+          coverCrop1To1: input.coverCrop1To1,
+          coverCrop235To1: input.coverCrop235To1,
+          coverHash: input.coverHash,
+          coverHeight: input.coverHeight,
+          coverMediaType: input.coverMediaType,
+          coverObjectKey: input.coverObjectKey,
+          coverWidth: input.coverWidth,
+          createdAt: input.createdAt,
+          inlineAssets: input.inlineAssets,
+          sourceHash: input.sourceHash,
+          sourceMediaType: input.sourceMediaType,
+          sourceObjectKey: input.sourceObjectKey,
+          tenantId: input.tenantId,
+          userId: input.userId,
         },
-        { upsert: true },
-      );
+      });
     } catch (error) {
       if (!isDuplicateKeyError(error)) {
         throw error;
@@ -613,20 +522,20 @@ export class MongoPublishingStore implements PublishingStore {
     }
     // The crop-contract release could insert this exact content-addressed article without either
     // crop field. Repair only that known shape; partial or conflicting values remain untouched.
-    await this.#collections.articles.updateOne(
+    await this.#tables.articles.change(
       {
         ...articleIdentity,
-        coverCrop1To1: { $exists: false },
-        coverCrop235To1: { $exists: false },
+        coverCrop1To1: absent,
+        coverCrop235To1: absent,
       },
       {
-        $set: {
+        set: {
           coverCrop1To1: input.coverCrop1To1,
           coverCrop235To1: input.coverCrop235To1,
         },
       },
     );
-    const document = await this.#collections.articles.findOne(articleIdentity);
+    const document = await this.#tables.articles.get(articleIdentity);
     if (document === null) {
       throw new PublishingStoreConflictError("PUBLISHING_ARTICLE_CONFLICT");
     }
@@ -644,14 +553,14 @@ export class MongoPublishingStore implements PublishingStore {
     input: CreatePublishingDraftIntentRecord,
   ): Promise<StoredPublishingDraftIntent> {
     try {
-      await this.#collections.intents.updateOne(
+      await this.#tables.intents.change(
         {
           idempotencyKeyHash: input.idempotencyKeyHash,
           requestHash: input.requestHash,
           tenantId: input.tenantId,
         },
         {
-          $setOnInsert: {
+          create: {
             _id: input.id,
             ...(input.bindingVersion ? { bindingVersion: input.bindingVersion } : {}),
             accountId: input.accountId,
@@ -673,19 +582,18 @@ export class MongoPublishingStore implements PublishingStore {
             userId: input.userId,
           },
         },
-        { upsert: true },
       );
     } catch (error) {
       if (!isDuplicateKeyError(error)) {
         throw error;
       }
     }
-    const document = await this.#collections.intents.findOne({
+    const document = await this.#tables.intents.get({
       idempotencyKeyHash: input.idempotencyKeyHash,
       tenantId: input.tenantId,
     });
     if (document === null && input.previousIntentId !== undefined) {
-      const existingRetry = await this.#collections.intents.findOne({
+      const existingRetry = await this.#tables.intents.get({
         previousIntentId: input.previousIntentId,
         tenantId: input.tenantId,
       });
@@ -708,7 +616,7 @@ export class MongoPublishingStore implements PublishingStore {
   }
 
   async createPreview(input: CreatePublishingPreviewRecord): Promise<void> {
-    await this.#collections.previews.insertOne({
+    await this.#tables.previews.insert({
       _id: input.id,
       cleanupAt: input.expiresAt,
       expiresAt: input.expiresAt,
@@ -725,7 +633,7 @@ export class MongoPublishingStore implements PublishingStore {
     userId: string,
     rootSnapshotId: string,
   ): Promise<StoredPublishingPreviewSelection | undefined> {
-    const document = await this.#collections.previewSelections.findOne({
+    const document = await this.#tables.previewSelections.get({
       rootSnapshotId,
       tenantId,
       userId,
@@ -737,8 +645,8 @@ export class MongoPublishingStore implements PublishingStore {
 
   async createSnapshot(input: CreatePublishingSnapshotRecord): Promise<StoredPublishingSnapshot> {
     const snapshotIdentity = {
-      legacyPreview: input.legacyPreview ?? { $exists: false },
-      delivery: input.delivery ?? { $exists: false },
+      legacyPreview: input.legacyPreview ?? absent,
+      delivery: input.delivery ?? absent,
       ...(input.accountId ? { accountId: input.accountId } : {}),
       ...(input.bindingVersion ? { bindingVersion: input.bindingVersion } : {}),
       _id: input.id,
@@ -752,41 +660,37 @@ export class MongoPublishingStore implements PublishingStore {
       userId: input.userId,
     };
     try {
-      await this.#collections.snapshots.updateOne(
-        snapshotIdentity,
-        {
-          $setOnInsert: {
-            _id: input.id,
-            ...(input.legacyPreview ? { legacyPreview: input.legacyPreview } : {}),
-            ...(input.delivery ? { delivery: input.delivery } : {}),
-            ...(input.bindingVersion ? { bindingVersion: input.bindingVersion } : {}),
-            ...(input.accountId ? { accountId: input.accountId } : {}),
-            articleId: input.articleId,
-            assetManifestHash: input.assetManifestHash,
-            author: input.author,
-            commentsEnabled: input.commentsEnabled,
-            coverCrop1To1: input.coverCrop1To1,
-            coverCrop235To1: input.coverCrop235To1,
-            coverHash: input.coverHash,
-            coverMediaType: input.coverMediaType,
-            coverObjectKey: input.coverObjectKey,
-            createdAt: input.createdAt,
-            digest: input.digest,
-            htmlHash: input.htmlHash,
-            htmlObjectKey: input.htmlObjectKey,
-            inlineAssets: input.inlineAssets,
-            preflight: input.preflight,
-            rendererVersion: input.rendererVersion,
-            snapshotHash: input.snapshotHash,
-            sourceHash: input.sourceHash,
-            templateId: input.templateId,
-            tenantId: input.tenantId,
-            title: input.title,
-            userId: input.userId,
-          },
+      await this.#tables.snapshots.change(snapshotIdentity, {
+        create: {
+          _id: input.id,
+          ...(input.legacyPreview ? { legacyPreview: input.legacyPreview } : {}),
+          ...(input.delivery ? { delivery: input.delivery } : {}),
+          ...(input.bindingVersion ? { bindingVersion: input.bindingVersion } : {}),
+          ...(input.accountId ? { accountId: input.accountId } : {}),
+          articleId: input.articleId,
+          assetManifestHash: input.assetManifestHash,
+          author: input.author,
+          commentsEnabled: input.commentsEnabled,
+          coverCrop1To1: input.coverCrop1To1,
+          coverCrop235To1: input.coverCrop235To1,
+          coverHash: input.coverHash,
+          coverMediaType: input.coverMediaType,
+          coverObjectKey: input.coverObjectKey,
+          createdAt: input.createdAt,
+          digest: input.digest,
+          htmlHash: input.htmlHash,
+          htmlObjectKey: input.htmlObjectKey,
+          inlineAssets: input.inlineAssets,
+          preflight: input.preflight,
+          rendererVersion: input.rendererVersion,
+          snapshotHash: input.snapshotHash,
+          sourceHash: input.sourceHash,
+          templateId: input.templateId,
+          tenantId: input.tenantId,
+          title: input.title,
+          userId: input.userId,
         },
-        { upsert: true },
-      );
+      });
     } catch (error) {
       if (!isDuplicateKeyError(error)) {
         throw error;
@@ -795,20 +699,20 @@ export class MongoPublishingStore implements PublishingStore {
     }
     // The crop-contract release could insert this exact content-addressed snapshot without either
     // crop field. Repair only that known shape; partial or conflicting values remain untouched.
-    await this.#collections.snapshots.updateOne(
+    await this.#tables.snapshots.change(
       {
         ...snapshotIdentity,
-        coverCrop1To1: { $exists: false },
-        coverCrop235To1: { $exists: false },
+        coverCrop1To1: absent,
+        coverCrop235To1: absent,
       },
       {
-        $set: {
+        set: {
           coverCrop1To1: input.coverCrop1To1,
           coverCrop235To1: input.coverCrop235To1,
         },
       },
     );
-    const document = await this.#collections.snapshots.findOne(snapshotIdentity);
+    const document = await this.#tables.snapshots.get(snapshotIdentity);
     if (document === null) {
       throw new PublishingStoreConflictError("PUBLISHING_SNAPSHOT_CONFLICT");
     }
@@ -823,7 +727,7 @@ export class MongoPublishingStore implements PublishingStore {
   }
 
   async createUpload(input: CreatePublishingUploadRecord): Promise<void> {
-    await this.#collections.uploads.insertOne({
+    await this.#tables.uploads.insert({
       _id: input.id,
       cleanupAt: input.expiresAt,
       createdAt: input.createdAt,
@@ -846,7 +750,7 @@ export class MongoPublishingStore implements PublishingStore {
     userId: string,
     id: string,
   ): Promise<StoredPublishingApproval | undefined> {
-    const document = await this.#collections.approvals.findOne({
+    const document = await this.#tables.approvals.get({
       _id: id,
       tenantId,
       userId,
@@ -855,12 +759,12 @@ export class MongoPublishingStore implements PublishingStore {
   }
 
   async findArticle(tenantId: string, id: string): Promise<StoredPublishingArticle | undefined> {
-    const document = await this.#collections.articles.findOne({ _id: id, tenantId });
+    const document = await this.#tables.articles.get({ _id: id, tenantId });
     return document === null ? undefined : toArticle(articleDocumentSchema.parse(document));
   }
 
   async findDraftByKey(tenantId: string, userId: string, keyHash: string) {
-    const document = await this.#collections.intents.findOne({
+    const document = await this.#tables.intents.get({
       tenantId,
       userId,
       idempotencyKeyHash: keyHash,
@@ -871,7 +775,7 @@ export class MongoPublishingStore implements PublishingStore {
     tenantId: string,
     id: string,
   ): Promise<StoredPublishingDraftIntent | undefined> {
-    const document = await this.#collections.intents.findOne({ _id: id, tenantId });
+    const document = await this.#tables.intents.get({ _id: id, tenantId });
     return document === null ? undefined : toIntent(draftIntentDocumentSchema.parse(document));
   }
 
@@ -879,12 +783,12 @@ export class MongoPublishingStore implements PublishingStore {
     tenantId: string,
     tokenHash: string,
   ): Promise<StoredPublishingPreview | undefined> {
-    const document = await this.#collections.previews.findOne({ tenantId, tokenHash });
+    const document = await this.#tables.previews.get({ tenantId, tokenHash });
     return document === null ? undefined : toPreview(previewDocumentSchema.parse(document));
   }
 
   async findSnapshot(tenantId: string, id: string): Promise<StoredPublishingSnapshot | undefined> {
-    const document = await this.#collections.snapshots.findOne({ _id: id, tenantId });
+    const document = await this.#tables.snapshots.get({ _id: id, tenantId });
     return document === null ? undefined : toSnapshot(snapshotDocumentSchema.parse(document));
   }
 
@@ -893,7 +797,7 @@ export class MongoPublishingStore implements PublishingStore {
     userId: string,
     id: string,
   ): Promise<StoredPublishingUpload | undefined> {
-    const document = await this.#collections.uploads.findOne({
+    const document = await this.#tables.uploads.get({
       _id: id,
       tenantId,
       userId,
@@ -909,13 +813,11 @@ export class MongoPublishingStore implements PublishingStore {
     if (ids.length === 0) {
       return [];
     }
-    const documents = await this.#collections.uploads
-      .find({
-        _id: { $in: [...new Set(ids)] },
-        tenantId,
-        userId,
-      })
-      .toArray();
+    const documents = await this.#tables.uploads.list({
+      _id: [...new Set(ids)],
+      tenantId,
+      userId,
+    });
     const byId = new Map(
       documents.map((document) => {
         const upload = toUpload(uploadDocumentSchema.parse(document));
@@ -932,40 +834,40 @@ export class MongoPublishingStore implements PublishingStore {
     tokenHash: string,
     uploadedAt: Date,
   ): Promise<boolean> {
-    const result = await this.#collections.uploads.updateOne(
+    const result = await this.#tables.uploads.change(
       {
         _id: id,
-        status: { $in: ["PENDING", "UPLOADED"] },
+        status: ["PENDING", "UPLOADED"],
         tenantId,
         tokenHash,
         userId,
       },
       {
-        $set: {
+        set: {
           status: "UPLOADED",
           uploadedAt,
         },
       },
     );
-    return result.matchedCount === 1;
+    return result !== null;
   }
 
   async markPreviewViewed(
     input: MarkPublishingPreviewViewedRecord,
   ): Promise<StoredPublishingPreviewSelection | undefined> {
     const id = `${input.tenantId}:${input.userId}:${input.rootSnapshotId}`;
-    const result = await this.#collections.previewSelections.updateOne(
+    const result = await this.#tables.previewSelections.change(
       {
         _id: id,
         selectedSnapshotId: input.snapshotId,
         tenantId: input.tenantId,
         userId: input.userId,
       },
-      { $set: { viewedAt: input.viewedAt } },
+      { set: { viewedAt: input.viewedAt } },
     );
-    if (result.matchedCount === 0) {
+    if (result === null) {
       try {
-        await this.#collections.previewSelections.insertOne({
+        await this.#tables.previewSelections.insert({
           _id: id,
           createdAt: input.viewedAt,
           revision: 0,
@@ -983,7 +885,7 @@ export class MongoPublishingStore implements PublishingStore {
         throw error;
       }
     }
-    const document = await this.#collections.previewSelections.findOne({
+    const document = await this.#tables.previewSelections.get({
       _id: id,
       selectedSnapshotId: input.snapshotId,
       tenantId: input.tenantId,
@@ -1000,20 +902,19 @@ export class MongoPublishingStore implements PublishingStore {
     id: string,
     requestedAt: Date,
   ): Promise<StoredPublishingDraftIntent | undefined> {
-    const document = await this.#collections.intents.findOneAndUpdate(
+    const document = await this.#tables.intents.change(
       {
         _id: id,
-        mediaId: { $exists: true },
+        mediaId: present,
         status: "CREATED_UNVERIFIED",
         tenantId,
         userId,
-        $or: [
-          { verificationExpectation: { $exists: true } },
-          { "verification.expectedContentHash": { $exists: true } },
+        anyOf: [
+          { verificationExpectation: present },
+          { "verification.expectedContentHash": present },
         ],
       },
-      { $set: { reverifyRequestedAt: requestedAt, updatedAt: requestedAt } },
-      { returnDocument: "after" },
+      { set: { reverifyRequestedAt: requestedAt, updatedAt: requestedAt } },
     );
     return document === null ? undefined : toIntent(draftIntentDocumentSchema.parse(document));
   }
@@ -1022,12 +923,12 @@ export class MongoPublishingStore implements PublishingStore {
     input: SelectPublishingPreviewSnapshotRecord,
   ): Promise<StoredPublishingPreviewSelection> {
     const id = `${input.tenantId}:${input.userId}:${input.rootSnapshotId}`;
-    const result = await this.#collections.previewSelections.updateOne(
+    const result = await this.#tables.previewSelections.change(
       {
         _id: id,
         ...(input.expectedRevision === 0
           ? {
-              $or: [{ revision: 0 }, { revision: { $exists: false } }],
+              anyOf: [{ revision: 0 }, { revision: absent }],
             }
           : { revision: input.expectedRevision }),
         selectedSnapshotId: input.expectedSelectedSnapshotId,
@@ -1035,19 +936,19 @@ export class MongoPublishingStore implements PublishingStore {
         userId: input.userId,
       },
       {
-        $set: {
+        set: {
           rootSnapshotId: input.rootSnapshotId,
           selectedSnapshotId: input.selectedSnapshotId,
           updatedAt: input.selectedAt,
         },
-        $inc: { revision: 1 },
-        $unset: { viewedAt: "" },
+        incrementRevision: true,
+        remove: { viewedAt: "" },
       },
     );
-    if (result.matchedCount !== 1) {
+    if (result === null) {
       throw new PublishingStoreConflictError("PUBLISHING_PREVIEW_SELECTION_CONFLICT");
     }
-    const document = await this.#collections.previewSelections.findOne({
+    const document = await this.#tables.previewSelections.get({
       _id: id,
       tenantId: input.tenantId,
       userId: input.userId,
@@ -1056,128 +957,5 @@ export class MongoPublishingStore implements PublishingStore {
       throw new PublishingStoreConflictError("PUBLISHING_PREVIEW_SELECTION_CONFLICT");
     }
     return toPreviewSelection(previewSelectionDocumentSchema.parse(document));
-  }
-
-  async #ensureIndexes(): Promise<void> {
-    await Promise.all([this.#migrateArticleIndexes(), this.#migrateApprovalIndexes()]);
-    await Promise.all([
-      this.#collections.uploads.createIndex({ cleanupAt: 1 }, { expireAfterSeconds: 0 }),
-      this.#collections.uploads.createIndex({ tenantId: 1, userId: 1, createdAt: -1 }),
-      this.#collections.articles.createIndex(
-        { tenantId: 1, sourceHash: 1, coverHash: 1, assetManifestHash: 1 },
-        { unique: true },
-      ),
-      this.#collections.snapshots.createIndex({ tenantId: 1, snapshotHash: 1 }, { unique: true }),
-      this.#collections.previews.createIndex({ cleanupAt: 1 }, { expireAfterSeconds: 0 }),
-      this.#collections.previews.createIndex({ tokenHash: 1 }, { unique: true }),
-      this.#collections.previewSelections.createIndex(
-        { tenantId: 1, userId: 1, rootSnapshotId: 1 },
-        { unique: true },
-      ),
-      this.#collections.approvals.createIndex(
-        {
-          tenantId: 1,
-          userId: 1,
-          rootSnapshotId: 1,
-          previewSelectionRevision: 1,
-          accountId: 1,
-        },
-        {
-          name: "publishing_approval_selection_unique",
-          partialFilterExpression: {
-            previewSelectionRevision: { $exists: true },
-            rootSnapshotId: { $exists: true },
-          },
-          unique: true,
-        },
-      ),
-      this.#collections.intents.createIndex(
-        { tenantId: 1, idempotencyKeyHash: 1 },
-        { unique: true },
-      ),
-      this.#collections.intents.createIndex(
-        { tenantId: 1, previousIntentId: 1 },
-        {
-          name: "publishing_retry_previous_unique",
-          partialFilterExpression: { previousIntentId: { $exists: true } },
-          unique: true,
-        },
-      ),
-      this.#collections.intents.createIndex(
-        { tenantId: 1, "delivery.roundId": 1 },
-        {
-          name: "publishing_delivery_round_unique",
-          unique: true,
-          partialFilterExpression: {
-            "delivery.roundId": { $exists: true },
-            previousIntentId: null,
-          },
-        },
-      ),
-      this.#collections.intents.createIndex(
-        { tenantId: 1, targetIntentId: 1 },
-        {
-          name: "publishing_delivery_target_unique",
-          unique: true,
-          partialFilterExpression: {
-            "delivery.roundId": { $exists: true },
-            targetIntentId: { $exists: true },
-            status: { $in: publishingDraftStatusSchema.options.filter((s) => s !== "FAILED") },
-          },
-        },
-      ),
-      this.#collections.intents.createIndex({ tenantId: 1, status: 1, createdAt: 1 }),
-      this.#collections.intents.createIndex({ status: 1, reverifyRequestedAt: 1 }),
-    ]);
-  }
-
-  async #migrateArticleIndexes(): Promise<void> {
-    let rawIndexes: readonly unknown[];
-    try {
-      rawIndexes = await this.#collections.articles.listIndexes().toArray();
-    } catch (error) {
-      if (isMongoErrorCode(error, 26)) {
-        return;
-      }
-      throw error;
-    }
-    const indexes = z.array(indexMetadataSchema).parse(rawIndexes);
-    for (const index of indexes) {
-      if (!isLegacyArticleUniquenessIndex(index)) {
-        continue;
-      }
-      try {
-        await this.#collections.articles.dropIndex(index.name);
-      } catch (error) {
-        if (!isMongoErrorCode(error, 27)) {
-          throw error;
-        }
-      }
-    }
-  }
-
-  async #migrateApprovalIndexes(): Promise<void> {
-    let rawIndexes: readonly unknown[];
-    try {
-      rawIndexes = await this.#collections.approvals.listIndexes().toArray();
-    } catch (error) {
-      if (isMongoErrorCode(error, 26)) {
-        return;
-      }
-      throw error;
-    }
-    const indexes = z.array(indexMetadataSchema).parse(rawIndexes);
-    for (const index of indexes) {
-      if (!isLegacyApprovalUniquenessIndex(index)) {
-        continue;
-      }
-      try {
-        await this.#collections.approvals.dropIndex(index.name);
-      } catch (error) {
-        if (!isMongoErrorCode(error, 27)) {
-          throw error;
-        }
-      }
-    }
   }
 }

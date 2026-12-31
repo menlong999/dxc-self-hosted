@@ -30,6 +30,7 @@ export type ObjectStorageFactoryConfig =
   | {
       readonly directory: string;
       readonly mode: "filesystem";
+      readonly shared?: boolean;
     };
 export class ObjectStorageError extends Error {
   constructor(readonly code: string) {
@@ -68,7 +69,7 @@ export function createObjectStorage(config: ObjectStorageFactoryConfig): ObjectS
     return undefined;
   }
   if (config.mode === "filesystem") {
-    return new FileSystemObjectStorage(config.directory);
+    return new FileSystemObjectStorage(config.directory, config.shared);
   }
   throw new ObjectStorageError("DXC_OBJECT_STORAGE_REQUIRED");
 }
@@ -137,7 +138,9 @@ export class InMemoryObjectStorage implements ObjectStorage {
 export class FileSystemObjectStorage implements ObjectStorage {
   readonly #root: string;
 
-  constructor(root: string) {
+  readonly #shared: boolean;
+  constructor(root: string, shared = false) {
+    this.#shared = shared;
     if (!path.isAbsolute(root)) {
       throw new ObjectStorageError("OBJECT_STORAGE_DIRECTORY_INVALID");
     }
@@ -236,7 +239,7 @@ export class FileSystemObjectStorage implements ObjectStorage {
   }
 
   async #atomicWrite(target: string, bytes: Uint8Array): Promise<void> {
-    await mkdir(path.dirname(target), { mode: 0o700, recursive: true });
+    await mkdir(path.dirname(target), { mode: this.#shared ? 0o750 : 0o700, recursive: true });
     const temporary = `${target}.${process.pid}.${randomUUID()}.tmp`;
     try {
       const handle = await open(temporary, "wx", 0o600);
@@ -247,7 +250,7 @@ export class FileSystemObjectStorage implements ObjectStorage {
         await handle.close();
       }
       await rename(temporary, target);
-      await chmod(target, 0o600);
+      await chmod(target, this.#shared ? 0o640 : 0o600);
     } catch (error) {
       await unlink(temporary).catch(() => undefined);
       throw error;

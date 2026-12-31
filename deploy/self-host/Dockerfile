@@ -9,6 +9,7 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig*.json ./
 COPY apps/cli/package.json ./apps/cli/
 COPY apps/server/package.json ./apps/server/
 COPY apps/worker/package.json ./apps/worker/
+COPY packages/instance-store/package.json ./packages/instance-store/
 COPY packages/config/package.json ./packages/config/
 COPY packages/contracts/package.json ./packages/contracts/
 COPY packages/object-storage/package.json ./packages/object-storage/
@@ -29,12 +30,17 @@ RUN pnpm --filter @dxc/server... --filter @dxc/worker... install --prod --frozen
 FROM node:24.14.0-bookworm-slim@sha256:d8e448a56fc63242f70026718378bd4b00f8c82e78d20eefb199224a4d8e33d8
 ENV NODE_ENV=production
 WORKDIR /app
-RUN install -d -o node -g node -m 0700 /var/lib/dxc/assets
+RUN install -d -o root -g node -m 0750 /var/lib/dxc \
+ && install -d -o node -g node -m 0770 /var/lib/dxc/db \
+ && install -d -o node -g node -m 0750 /var/lib/dxc/assets \
+ && install -d -o node -g node -m 0700 /run/dxc-server \
+ && install -d -o 10001 -g node -m 0700 /run/dxc-worker
 COPY --from=production /app/ ./
 COPY --from=compile /app/source.tar.gz /app/LICENSE /app/THIRD_PARTY_NOTICES.md ./
 COPY --from=compile /app/scripts/wechat-ip.mjs ./wechat-ip.mjs
 COPY --from=compile /app/apps/server/dist ./apps/server/dist
 COPY --from=compile /app/apps/worker/dist ./apps/worker/dist
+COPY --from=compile /app/packages/instance-store/dist ./packages/instance-store/dist
 COPY --from=compile /app/packages/config/dist ./packages/config/dist
 COPY --from=compile /app/packages/contracts/dist ./packages/contracts/dist
 COPY --from=compile /app/packages/object-storage/dist ./packages/object-storage/dist
@@ -42,5 +48,5 @@ COPY --from=compile /app/packages/renderer-wechat/dist ./packages/renderer-wecha
 COPY --from=compile /app/packages/security/dist ./packages/security/dist
 COPY --from=compile /app/packages/wechat-client/dist ./packages/wechat-client/dist
 COPY --from=compile /app/packages/workflow-state/dist ./packages/workflow-state/dist
-USER node
-CMD ["node", "apps/server/dist/self-host.js"]
+COPY --from=compile /app/scripts/instance.mjs ./instance.mjs
+CMD ["node", "instance.mjs"]

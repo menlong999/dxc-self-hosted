@@ -5,14 +5,19 @@
 不群发、不正式发布。
 
 一个实例服务一位管理员和一个公众号。创作电脑运行 `dxc-self-hosted` CLI 和 14 个 Skill。
-Docker Compose 运行 Server、Worker 和 MongoDB。无需注册 DxC 账号、购买订阅或接入微信第三方平台。
+只启动一个 `dxc` 容器，内含网页服务、一个后台任务进程和 SQLite。数据库与素材放在同一个持久卷，无需安装 MongoDB。
+无需注册 DxC 账号、购买订阅或接入微信第三方平台。
+
+**已用三容器版？** 请保留原容器、卷和部署目录，先看[旧版迁移说明](docs/migration.md)。新版本不会自动导入旧数据。
 
 ## 本机部署，给 WorkBuddy 发一句话
 
-在准备运行 DxC 的电脑上打开 Docker Desktop 或 OrbStack。用能执行本机命令的 WorkBuddy 或其他 AI
+在准备运行 DxC 的电脑上，用能执行本机命令的 WorkBuddy 或其他 AI
 新建一个任务，把下面这段发给它。安装助手需要 Node.js 24 或兼容的 Node.js 22.18+，无需先装创作插件。
 
-> 请从 https://github.com/menlong999/dxc-self-hosted 获取个人版，按仓库 deploy/dxc-local-setup/SKILL.md 在本机部署并保留服务，检查三个容器，查微信国内出口 IP。只用国内 IPIP 和阿里公共 DNS 查出口，不要让我执行命令或在聊天里发密钥。
+> 请从 https://github.com/menlong999/dxc-self-hosted 获取个人版，按仓库 deploy/dxc-local-setup/SKILL.md 在本机部署并保留服务，检查容器并查微信国内出口 IP。缺少 Docker 时允许安装并启动 OrbStack（Mac）或 Docker Desktop（Windows），安装后保留软件。只用国内 IPIP 和阿里公共 DNS 查出口，不要让我执行命令或在聊天里发密钥。
+
+助手优先使用已有 Docker。缺少时在 Mac 上通过 Homebrew 安装 OrbStack，在 Windows 上通过 WinGet 安装 Docker Desktop。首次系统授权、许可或重启提示请本人处理。缺少包管理器时，助手会给出安装入口。Linux 请管理员先准备 Docker Engine、Compose 和 Buildx。
 
 **想先试试？** 把“在本机部署并保留服务”改成“用模拟账号试运行并自动清理”。不用提供任何公众号信息。
 试运行结束就会移除测试容器和临时卷。
@@ -20,7 +25,7 @@ Docker Compose 运行 Server、Worker 和 MongoDB。无需注册 DxC 账号、�
 1. **等助手启动服务**。首次正式部署时，在自己刚打开的系统浏览器本机页（地址以
    `http://127.0.0.1:` 开头）核对并输入公众号名称、AppID 和 AppSecret。页面只在本机开放 10 分钟。
    保存后保留该页，页面显示的配对码另有 10 分钟有效期。不要把页面、配对码或密钥发给 AI。
-2. **核对出口**。助手会检查三个服务和本机就绪地址。查询从 Docker 的 Worker 发出，只访问国内
+2. **核对出口**。助手会检查容器、后台任务和本机就绪地址。查询以容器内后台进程（Worker）的身份发出，只访问国内
    IPIP，遇到虚拟 DNS 才用阿里公共 DNS 解析同一域名。服务方可见出口，查询结果会出现在对话中。
    仅返回归属地可识别为中国大陆的公网 IPv4。代理、VPN 或分流仍可能改变微信看到的地址。
 3. **自己完成微信确认**。确认到微信走同一出口后，登录[微信开发者平台](https://developers.weixin.qq.com/platform/)，
@@ -45,7 +50,7 @@ Docker Compose 运行 Server、Worker 和 MongoDB。无需注册 DxC 账号、�
 | 在哪里 | 需要做什么 |
 | --- | --- |
 | 创作电脑 | 安装 CLI 和 Skill，构建镜像，用 HTTPS 访问自己的 VPS |
-| VPS | 运行 Server、Worker、MongoDB，保管公众号 AppSecret 和素材 |
+| VPS | 运行一个 DxC 容器，保管公众号 AppSecret、SQLite 数据库和素材 |
 | 公众号后台 | 核对开发接口权限，把 Worker 访问微信时用的固定公网出口 IP 加入 IP 白名单 |
 
 下面是同一台电脑运行所有服务，或在有充足编译资源的服务器上从源码构建的方式。
@@ -98,16 +103,16 @@ chmod 0700 secrets
 | 本机 | `http://127.0.0.1:8787` | 保留默认值。换端口时同时调整 `DXC_HOST_PORT` 和访问地址 |
 | 远程 | 例如 `https://dxc.example.org` | 从独立域名根路径反向代理到 `127.0.0.1:8787`，保留 Origin 和 Host，关闭请求路径、查询参数及请求体日志 |
 
-地址中不带路径、账号、查询参数或片段。保持数据库和素材卷私有。使用本机受保护的编辑器，
+地址中不带路径、账号、查询参数或片段。保持实例数据卷私有。使用本机受保护的编辑器，
 把本公众号的 AppSecret 单独保存为 `secrets/wechat-app-secret`，仅一行。下面的文件权限适用于
 Docker 以非 root 用户读取挂载文件，父目录必须保持仅管理员可进入。
 
 ```sh
 chmod 0444 secrets/wechat-app-secret
-docker compose build server
+docker compose build dxc
 ```
 
-构建完成后生成一次性配对码并启动。server 和 worker 使用同一镜像。
+构建完成后生成一次性配对码并启动。
 
 ```sh
 (umask 077 && openssl rand -hex 32 > secrets/pairing-code.new && chmod 0444 secrets/pairing-code.new && mv -f secrets/pairing-code.new secrets/pairing-code)
@@ -115,7 +120,7 @@ docker compose up -d --no-build --wait
 docker compose ps
 ```
 
-看到三个服务都显示 healthy 后，可以先完成配对，再按配对成功页的指引[核对出口 IP 并设置微信白名单](docs/wechat-ip.md)。
+看到 `dxc` 显示 healthy 后，可以先完成配对，再按配对成功页的指引[核对出口 IP 并设置微信白名单](docs/wechat-ip.md)。
 如果先查 IP 再配对，注意配对码的 10 分钟有效期。
 
 ## 3. 配对和存草稿
@@ -129,7 +134,7 @@ dxc-self-hosted auth status --json
 
 确认浏览器访问的是自己的实例，再从受保护的文件中取出配对码，直接输入页面。
 配对码从文件生成起 10 分钟内有效，仅供一台设备使用。过期或添加设备时，重新执行生成配对码的
-那一行，再执行 `docker compose up -d --no-build --force-recreate --wait server`，然后重新运行 setup。
+那一行，再执行 `docker compose up -d --no-build --force-recreate --wait dxc`，然后重新运行 setup。
 退出当前设备用 `dxc-self-hosted auth logout --json`。
 
 配对成功说明设备连上了实例。首次验证微信时，可在宿主里选择一篇无敏感内容的测试稿，提出

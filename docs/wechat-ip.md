@@ -9,7 +9,7 @@
 
 > 请按原部署目录的 deploy/dxc-local-setup/SKILL.md 只查 Worker 国内出口 IP，用国内 IPIP 和阿里公共 DNS，告诉我下一步怎么填。
 
-助手会核对项目与三个服务，随后从 Worker 查询。它不会替你改微信配置。
+助手会核对项目和单容器健康状态，随后以 Worker 的身份在容器内查询。它不会替你改微信配置。
 IP 会显示在当前对话里。只接受 IPIP 能识别为中国大陆的公网 IPv4，无法确认时停止。
 检测到虚拟 DNS 时，只用阿里公共 DNS 重新解析 IPIP，再验证 HTTPS 证书。不会改系统代理或 DNS。
 有代理时仍要核对微信是否走同一线路。
@@ -17,7 +17,7 @@ IP 会显示在当前对话里。只接受 IPIP 能识别为中国大陆的公�
 **自行维护 VPS、NAS 或手动部署时**，请在实际运行 Worker 的机器上进入部署目录执行：
 
 ```sh
-docker compose exec -T worker node wechat-ip.mjs
+docker compose exec -T --user 10001:1000 dxc node wechat-ip.mjs
 ```
 
 查询会访问[国内 IPIP](https://myip.ipip.net/)，必要时访问阿里公共 DNS。服务方能看到出口 IP。

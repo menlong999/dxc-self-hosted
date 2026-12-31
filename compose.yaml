@@ -1,108 +1,56 @@
 name: dxc-self-hosted
 
-x-dxc-image: &dxc-image
-  image: ${DXC_IMAGE:-dxc-self-hosted:local}
-  build:
-    context: .
-    dockerfile: deploy/self-host/Dockerfile
-  restart: unless-stopped
-  depends_on:
-    mongo:
-      condition: service_healthy
-  volumes:
-    - assets:/var/lib/dxc/assets
-  read_only: true
-  tmpfs:
-    - /tmp
-  cap_drop:
-    - ALL
-  security_opt:
-    - no-new-privileges:true
-
-x-dxc-environment: &dxc-environment
-  DXC_ASSET_DIRECTORY: /var/lib/dxc/assets
-  DXC_MONGODB_URI: mongodb://mongo:27017
-  DXC_PUBLIC_BASE_URL: ${DXC_PUBLIC_BASE_URL:-http://127.0.0.1:8787}
-  DXC_WECHAT_APP_ID: ${DXC_WECHAT_APP_ID:?Set DXC_WECHAT_APP_ID in .env}
-  DXC_WECHAT_ACCOUNT_NAME: ${DXC_WECHAT_ACCOUNT_NAME:-我的公众号}
-
 services:
-  server:
-    <<: *dxc-image
+  dxc:
+    image: ${DXC_IMAGE:-dxc-self-hosted:local}
+    build:
+      context: .
+      dockerfile: deploy/self-host/Dockerfile
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID, KILL]
+    security_opt:
+      - no-new-privileges:true
     environment:
-      <<: *dxc-environment
+      DXC_ASSET_DIRECTORY: /var/lib/dxc/assets
+      DXC_SQLITE_FILE: /var/lib/dxc/db/instance.sqlite
+      DXC_SHARED_FILES: "1"
       DXC_SERVER_HOST: 0.0.0.0
       DXC_SERVER_PORT: "8787"
-      DXC_PAIRING_CODE_FILE: /run/secrets/dxc_pairing_code
+      DXC_PUBLIC_BASE_URL: ${DXC_PUBLIC_BASE_URL:-http://127.0.0.1:8787}
+      DXC_WECHAT_APP_ID: ${DXC_WECHAT_APP_ID:?Set DXC_WECHAT_APP_ID in .env}
+      DXC_WECHAT_ACCOUNT_NAME: ${DXC_WECHAT_ACCOUNT_NAME:-我的公众号}
     ports:
       - "127.0.0.1:${DXC_HOST_PORT:-8787}:8787"
-    secrets:
-      - dxc_pairing_code
-    networks:
-      - data
-      - frontend
-    healthcheck:
-      test:
-        [
-          "CMD",
-          "node",
-          "-e",
-          "fetch('http://127.0.0.1:8787/health/ready').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))",
-        ]
-      interval: 5s
-      timeout: 3s
-      retries: 20
-  worker:
-    <<: *dxc-image
-    depends_on:
-      server:
-        condition: service_healthy
-    healthcheck:
-      test:
-        [
-          "CMD",
-          "node",
-          "-e",
-          "if(Date.now()-require('node:fs').statSync('/tmp/worker-ready').mtimeMs>180000)process.exit(1)",
-        ]
-      interval: 10s
-      timeout: 3s
-      retries: 3
-    command: ["node", "apps/worker/dist/self-host.js"]
-    environment:
-      <<: *dxc-environment
-      DXC_WORKER_HEALTH_FILE: /tmp/worker-ready
-      DXC_WECHAT_APP_SECRET_FILE: /run/secrets/dxc_wechat_app_secret
-    secrets:
-      - dxc_wechat_app_secret
-    networks:
-      - data
-      - egress
-  mongo:
-    image: mongo:8.0
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand({ ping: 1 }).ok"]
-      interval: 5s
-      timeout: 3s
-      retries: 20
     volumes:
-      - mongo:/data/db
-    networks:
-      - data
-
-networks:
-  data:
-    internal: true
-  egress: {}
-  frontend: {}
+      - instance:/var/lib/dxc
+    secrets:
+      - source: pairing_code
+        target: /run/dxc-server/pairing
+      - source: wechat_secret
+        target: /run/dxc-worker/secret
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "if(Date.now()-require('node:fs').statSync('/tmp/worker-ready').mtimeMs>180000)process.exit(1);fetch('http://127.0.0.1:8787/health/ready').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 20
 
 volumes:
-  assets: {}
-  mongo: {}
+  instance: {}
 
 secrets:
-  dxc_pairing_code:
+  pairing_code:
     file: ./secrets/pairing-code
-  dxc_wechat_app_secret:
+  wechat_secret:
     file: ./secrets/wechat-app-secret

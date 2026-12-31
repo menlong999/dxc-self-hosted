@@ -8,16 +8,6 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    services:
-      mongo:
-        image: mongo:8.0
-        ports:
-          - 27017:27017
-        options: >-
-          --health-cmd "mongosh --quiet --eval 'db.adminCommand({ping:1}).ok'"
-          --health-interval 5s --health-timeout 5s --health-retries 20
-    env:
-      DXC_SELF_HOST_TEST_MONGODB_URI: mongodb://127.0.0.1:27017
     steps:
       - uses: actions/checkout@v4
         with:
@@ -37,11 +27,19 @@ jobs:
         run: |
           mkdir -m 700 secrets
           openssl rand -hex 16 > secrets/wechat-app-secret
-          docker compose build server
+          docker compose build dxc
           openssl rand -hex 32 > secrets/pairing-code
           chmod 0444 secrets/*
           docker compose up -d --no-build --wait --wait-timeout 120
-          docker compose exec -T worker node wechat-ip.mjs --help
+          test "$(docker compose ps --services)" = dxc
+          docker compose exec -T --user 10001:1000 dxc node wechat-ip.mjs --help
+          docker compose exec -T --user 1000:1000 dxc sh -ec 'test -r /run/dxc-server/pairing && test ! -r /run/dxc-worker/secret && test -w "$DXC_SQLITE_FILE" && test ! -w /var/lib/dxc'
+          docker compose exec -T --user 10001:1000 dxc sh -ec 'test ! -r /run/dxc-server/pairing && test -r /run/dxc-worker/secret && test -w "$DXC_SQLITE_FILE" && test ! -w /var/lib/dxc'
+          docker compose exec -T --user 1000:1000 dxc sh -ec 'umask 027 && echo sample > /var/lib/dxc/assets/probe'
+          docker compose exec -T --user 10001:1000 dxc node -e 'const db=new (require("node:sqlite").DatabaseSync)(process.env.DXC_SQLITE_FILE); db.exec("CREATE TABLE ci_probe (id INTEGER); INSERT INTO ci_probe VALUES (1)"); db.close()'
+          docker compose up -d --no-build --force-recreate --wait --wait-timeout 120
+          docker compose exec -T --user 10001:1000 dxc sh -ec 'test -r /var/lib/dxc/assets/probe && test ! -w /var/lib/dxc/assets/probe && test ! -w /var/lib/dxc/assets'
+          docker compose exec -T --user 1000:1000 dxc node -e 'const db=new (require("node:sqlite").DatabaseSync)(process.env.DXC_SQLITE_FILE); if(db.prepare("SELECT id FROM ci_probe").get().id!==1)process.exit(1); db.exec("DROP TABLE ci_probe"); db.close()'
           curl --fail --silent --show-error http://127.0.0.1:8787/source -o source.tar.gz
           tar -tzf source.tar.gz | sort | diff -u <(git ls-files | sort) -
           python3 - <<'PY'

@@ -4,7 +4,7 @@ const sample = {
   DXC_WECHAT_APP_ID: "wx0000000000000000",
   DXC_ASSET_DIRECTORY: "/assets",
   DXC_PUBLIC_BASE_URL: "http://127.0.0.1:8787",
-  DXC_MONGODB_URI: "mongodb://mongo:27017",
+  DXC_SQLITE_FILE: "/data/instance.sqlite",
 };
 describe("instance configuration", () => {
   it.each([

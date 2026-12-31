@@ -11,18 +11,18 @@ import {
   wechatAccountsResponseSchema,
 } from "@dxc/contracts";
 import { createObjectStorage } from "@dxc/object-storage";
-import { MongoClient, type Db } from "mongodb";
+import { InstanceDatabase } from "@dxc/instance-store";
 import { z } from "zod";
 
 import { createHttpServer } from "./app.js";
 import { logHttpFailure } from "./http-failure.js";
 import { registerIdentityRoutes } from "./identity/routes.js";
 import { IdentityError, IdentityService } from "./identity/service.js";
-import { MongoPublishingStore } from "./publishing/mongo-store.js";
+import { SqlitePublishingStore } from "./publishing/sqlite-store.js";
 import { registerPublishingRoutes } from "./publishing/routes.js";
 import { PublishingService } from "./publishing/service.js";
 import { FixedWindowRateLimiter } from "./rate-limit.js";
-import { MongoWechatBindingStore } from "./wechat/mongo-store.js";
+import { SqliteWechatBindingStore } from "./wechat/sqlite-store.js";
 
 const pairingLifetimeMs = 10 * 60_000;
 const pairingPolicy =
@@ -71,36 +71,31 @@ const pairedPage = devicePage(
 );
 
 type Config = ReturnType<typeof loadSelfHostConfig>;
-type Instance = { _id: string; appId: string };
-type PairingReceipt = { _id: string; bindingId: string };
-type IdentityDocument = { _id: string };
-
-async function ensureOwner(database: Db, config: Config): Promise<void> {
+async function ensureOwner(database: InstanceDatabase, config: Config): Promise<void> {
   const instance = await database
-    .collection<Instance>("self_host_instance")
-    .findOneAndUpdate(
-      { _id: "instance" },
-      { $setOnInsert: { appId: config.appId } },
-      { upsert: true, returnDocument: "after" },
-    );
-  if (instance?.appId !== config.appId) {
-    throw new Error("DXC_SELF_HOST_ACCOUNT_MISMATCH");
-  }
-  const now = new Date();
+    .table("self_host_instance")
+    .change({ _id: "instance" }, { create: { _id: "instance", appId: config.appId } });
+  if (instance?.["appId"] !== config.appId) throw Error("DXC_SELF_HOST_ACCOUNT_MISMATCH");
+  const createdAt = new Date();
   await database
-    .collection<IdentityDocument>("tenants")
-    .updateOne(
+    .table("tenants")
+    .change(
       { _id: config.tenantId },
-      { $setOnInsert: { createdAt: now, name: "我的内容空间", status: "ACTIVE" } },
-      { upsert: true },
+      { create: { _id: config.tenantId, createdAt, name: "我的内容空间", status: "ACTIVE" } },
     );
-  await database
-    .collection<IdentityDocument>("users")
-    .updateOne(
-      { _id: config.userId, tenantId: config.tenantId },
-      { $setOnInsert: { createdAt: now, role: "OWNER", status: "ACTIVE" } },
-      { upsert: true },
-    );
+  await database.table("users").change(
+    { _id: config.userId, tenantId: config.tenantId },
+    {
+      create: {
+        _id: config.userId,
+        tenantId: config.tenantId,
+        createdAt,
+        role: "OWNER",
+        status: "ACTIVE",
+      },
+    },
+  );
+  database.cleanup(createdAt);
 }
 
 function hash(value: string): Buffer {
@@ -124,12 +119,12 @@ function registerPairing(
   server: ReturnType<typeof createHttpServer>,
   config: Config,
   identity: IdentityService,
-  identityStore: MongoWechatBindingStore,
-  database: Db,
+  identityStore: SqliteWechatBindingStore,
+  database: InstanceDatabase,
   codeFile: string,
 ): void {
   const limiter = new FixedWindowRateLimiter({ limit: 10, windowMilliseconds: pairingLifetimeMs });
-  const receipts = database.collection<PairingReceipt>("self_host_pairing_receipts");
+  const receipts = database.table("self_host_pairing_receipts");
   const bindingIdSchema = z.object({ id: z.uuid(), authorizationId: z.uuid() }).strict();
 
   server.post("/api/v1/self-host/pairing", async (request, reply) => {
@@ -229,12 +224,12 @@ function registerPairing(
       if (expected === undefined || !timingSafeEqual(expected, hash(code))) {
         return rejected(403, "Pairing code rejected", "配对码错误或已过期。");
       }
-      const receipt = await receipts.findOneAndUpdate(
-        { _id: expected.toString("hex") },
-        { $setOnInsert: { bindingId: binding.id } },
-        { upsert: true, returnDocument: "after" },
+      const key = expected.toString("hex");
+      const receipt = await receipts.change(
+        { _id: key },
+        { create: { _id: key, bindingId: binding.id } },
       );
-      if (receipt?.bindingId !== binding.id)
+      if (receipt?.["bindingId"] !== binding.id)
         return rejected(409, "Pairing receipt owned by another device", "配对码已使用。");
       try {
         await identity.bindAuthenticatedDevice({
@@ -261,22 +256,11 @@ function registerPairing(
 
 export async function createSelfHostServer(environment: EnvironmentSource = process.env) {
   const config = loadSelfHostConfig(environment);
-  const client = new MongoClient(config.mongodb.uri, { serverSelectionTimeoutMS: 5_000 });
-  let identityStore: MongoWechatBindingStore | undefined;
-  let publishingStore: MongoPublishingStore | undefined;
-
+  const database = new InstanceDatabase(config.sqliteFile, { shared: config.sharedFiles });
   try {
-    await client.connect();
-    const database = client.db(config.mongodb.database);
     await ensureOwner(database, config);
-    identityStore = await MongoWechatBindingStore.connect(
-      config.mongodb.uri,
-      config.mongodb.database,
-    );
-    publishingStore = await MongoPublishingStore.connect(
-      config.mongodb.uri,
-      config.mongodb.database,
-    );
+    const identityStore = new SqliteWechatBindingStore(database);
+    const publishingStore = new SqlitePublishingStore(database);
     const identity = new IdentityService({ store: identityStore });
     const objects = createObjectStorage(config.objectStorage);
     if (objects === undefined) throw new Error("DXC_OBJECT_STORAGE_REQUIRED");
@@ -363,12 +347,24 @@ export async function createSelfHostServer(environment: EnvironmentSource = proc
         }
       },
     );
-    server.addHook("onClose", async () => {
-      await Promise.all([client.close(), identityStore?.close(), publishingStore?.close()]);
+    const cleanup = setInterval(() => {
+      try {
+        database.cleanup(new Date());
+      } catch (error) {
+        server.log.error(
+          { err: error, event: "self_host.cleanup.failed" },
+          "SQLite cleanup failed",
+        );
+      }
+    }, 3600000).unref();
+    server.addHook("onClose", (_instance, done) => {
+      clearInterval(cleanup);
+      database.close();
+      done();
     });
     return { server, listen: config.server };
   } catch (error) {
-    await Promise.all([client.close(), identityStore?.close(), publishingStore?.close()]);
+    database.close();
     throw error;
   }
 }

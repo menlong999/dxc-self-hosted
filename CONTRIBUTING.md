@@ -12,11 +12,10 @@ pnpm run verify:cli
 pnpm run source
 ```
 
-默认测试在未指定测试 MongoDB 时跳过数据库集成。单独启动无业务数据、仅回环可达的临时 MongoDB 8.0
-后，使用实际端口运行下面的测试。测试自建随机数据库，模拟微信响应，不需要公众号密钥。
+默认测试使用隔离的临时 SQLite 文件和模拟微信响应，无需数据库服务或公众号密钥。单独运行配对、预览与草稿回读集成测试可用以下命令。
 
 ```sh
-DXC_SELF_HOST_TEST_MONGODB_URI=mongodb://127.0.0.1:27017 pnpm run test:integration:mongodb
+pnpm run test:integration
 ```
 
 ## 同步和提交

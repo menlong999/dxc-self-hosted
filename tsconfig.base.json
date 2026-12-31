@@ -22,7 +22,8 @@
       "@dxc/renderer-wechat": ["./packages/renderer-wechat/src/index.ts"],
       "@dxc/security": ["./packages/security/src/index.ts"],
       "@dxc/wechat-client": ["./packages/wechat-client/src/index.ts"],
-      "@dxc/workflow-state": ["./packages/workflow-state/src/index.ts"]
+      "@dxc/workflow-state": ["./packages/workflow-state/src/index.ts"],
+      "@dxc/instance-store": ["./packages/instance-store/src/index.ts"]
     },
     "resolveJsonModule": true,
     "rootDir": ".",

@@ -87,7 +87,7 @@ export async function runWechatDraftWorker(
   );
   const objects = createObjectStorage(config.objectStorage);
   if (objects === undefined) throw new Error("DXC_OBJECT_STORAGE_REQUIRED");
-  const store = await WechatPublishingStore.connect(config.mongodb.uri, config.mongodb.database, {
+  const store = await WechatPublishingStore.connect(config.sqliteFile, {
     accountId: config.accountId,
     appId: config.appId,
     tenantId: config.tenantId,

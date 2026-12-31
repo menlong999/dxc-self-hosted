@@ -1,6 +1,7 @@
 import type { IdentityStore } from "../identity/model.js";
 import { assertDeviceBindingSessionTransition } from "@dxc/workflow-state";
-import { type Collection, type Db, type Document, MongoClient } from "mongodb";
+import type { InstanceDatabase } from "@dxc/instance-store";
+import { timestamp, isDuplicateKeyError, absent, present, after } from "@dxc/instance-store";
 import { z } from "zod";
 
 import {
@@ -20,10 +21,10 @@ const deviceBindingAllocationSchema = z
     loginVersion: z.uuid().optional(),
     authorizerAppId: z.string().min(1).optional(),
     bindingSessionId: z.uuid().optional(),
-    claimedAt: z.date(),
+    claimedAt: timestamp,
     deviceId: z.uuid(),
-    deviceRefreshExpiresAt: z.date().optional(),
-    deviceSessionExpiresAt: z.date(),
+    deviceRefreshExpiresAt: timestamp.optional(),
+    deviceSessionExpiresAt: timestamp,
     deviceSessionId: z.uuid(),
     tenantId: z.uuid(),
     userId: z.uuid(),
@@ -47,12 +48,12 @@ const deviceBindingSessionDocumentSchema = z
       .regex(/^[a-f0-9]{64}$/u)
       .optional(),
     challengeHash: z.string().regex(/^[a-f0-9]{64}$/u),
-    cleanupAt: z.date().optional(),
+    cleanupAt: timestamp.optional(),
     deviceBindingAllocation: deviceBindingAllocationSchema.optional(),
     deviceId: z.uuid().optional(),
     deviceSessionId: z.uuid().optional(),
     deviceName: z.string().min(1).max(80),
-    expiresAt: z.date(),
+    expiresAt: timestamp,
     installationId: z.uuid(),
     publicKeyFingerprint: z.string().regex(/^[a-f0-9]{64}$/u),
     publicKeyPem: z.string().min(80).max(2_048),
@@ -65,10 +66,10 @@ const deviceBindingSessionDocumentSchema = z
 const deviceIdentityDocumentSchema = z
   .object({
     _id: z.uuid(),
-    createdAt: z.date(),
+    createdAt: timestamp,
     deviceName: z.string().min(1).max(80),
     installationId: z.uuid(),
-    lastSeenAt: z.date(),
+    lastSeenAt: timestamp,
     publicKeyFingerprint: z.string().regex(/^[a-f0-9]{64}$/u),
     publicKeyPem: z.string().min(80).max(2_048),
     status: z.enum(["ACTIVE", "REVOKED"]),
@@ -81,39 +82,27 @@ const deviceSessionDocumentSchema = z
   .object({
     loginVersion: z.uuid().optional(),
     _id: z.uuid(),
-    cleanupAt: z.date().optional(),
-    createdAt: z.date(),
+    cleanupAt: timestamp.optional(),
+    createdAt: timestamp,
     deviceId: z.uuid(),
     deviceName: z.string().min(1).max(80),
-    expiresAt: z.date(),
+    expiresAt: timestamp,
     lastRotationId: z.uuid().optional(),
     previousRefreshTokenHash: z
       .string()
       .regex(/^[a-f0-9]{64}$/u)
       .optional(),
-    refreshExpiresAt: z.date().optional(),
+    refreshExpiresAt: timestamp.optional(),
     refreshTokenHash: z
       .string()
       .regex(/^[a-f0-9]{64}$/u)
       .optional(),
-    revokedAt: z.date().optional(),
+    revokedAt: timestamp.optional(),
     tenantId: z.uuid(),
     tokenHash: z.string().regex(/^[a-f0-9]{64}$/u),
     userId: z.uuid(),
   })
   .strict();
-
-interface StringIdDocument extends Document {
-  readonly _id: string;
-}
-
-interface MongoWechatCollections {
-  readonly deviceBindingSessions: Collection<StringIdDocument>;
-  readonly deviceIdentities: Collection<StringIdDocument>;
-  readonly deviceSessions: Collection<StringIdDocument>;
-  readonly tenants: Collection<StringIdDocument>;
-  readonly users: Collection<StringIdDocument>;
-}
 
 function toStoredDeviceBindingSession(
   value: z.infer<typeof deviceBindingSessionDocumentSchema>,
@@ -143,80 +132,22 @@ function toStoredDeviceBindingSession(
   };
 }
 
-function isDuplicateKeyError(error: unknown): boolean {
-  return typeof error === "object" && error !== null && "code" in error && error.code === 11_000;
-}
-
-function isMongoErrorCode(error: unknown, code: number): boolean {
-  return typeof error === "object" && error !== null && "code" in error && error.code === code;
-}
-
-const indexMetadataSchema = z
-  .object({
-    collation: z.unknown().optional(),
-    expireAfterSeconds: z.number().optional(),
-    hidden: z.boolean().optional(),
-    key: z.record(z.string(), z.unknown()),
-    name: z.string(),
-    partialFilterExpression: z.unknown().optional(),
-    sparse: z.boolean().optional(),
-    unique: z.boolean().optional(),
-  })
-  .passthrough();
-
-type IndexMetadata = z.infer<typeof indexMetadataSchema>;
-
-function isExactAscendingIndex(index: IndexMetadata, field: string): boolean {
-  const { key } = index;
-  return Object.keys(key).length === 1 && field in key && key[field] === 1;
-}
-
-function hasCustomIndexOptions(index: IndexMetadata): boolean {
-  return (
-    index.partialFilterExpression !== undefined ||
-    index.sparse === true ||
-    index.collation !== undefined ||
-    index.hidden === true
-  );
-}
-
-export class MongoWechatBindingStore implements IdentityStore {
-  readonly #client: MongoClient;
-  readonly #collections: MongoWechatCollections;
-
-  private constructor(client: MongoClient, database: Db) {
-    this.#client = client;
-    this.#collections = {
-      deviceBindingSessions: database.collection<StringIdDocument>("device_binding_sessions"),
-      deviceIdentities: database.collection<StringIdDocument>("device_identities"),
-      deviceSessions: database.collection<StringIdDocument>("device_sessions"),
-      tenants: database.collection<StringIdDocument>("tenants"),
-      users: database.collection<StringIdDocument>("users"),
+export class SqliteWechatBindingStore implements IdentityStore {
+  readonly #tables;
+  constructor(database: InstanceDatabase) {
+    this.#tables = {
+      deviceBindingSessions: database.table("device_binding_sessions"),
+      deviceIdentities: database.table("device_identities"),
+      deviceSessions: database.table("device_sessions"),
+      tenants: database.table("tenants"),
+      users: database.table("users"),
     };
-  }
-
-  static async connect(uri: string, databaseName: string): Promise<MongoWechatBindingStore> {
-    const client = new MongoClient(uri, {
-      appName: "dxc-server",
-      serverSelectionTimeoutMS: 5_000,
-    });
-    try {
-      await client.connect();
-      const database = client.db(databaseName);
-      await database.command({ ping: 1 });
-      const store = new MongoWechatBindingStore(client, database);
-      await store.ensureIndexes();
-      return store;
-    } catch (error) {
-      await client.close();
-      throw error;
-    }
   }
 
   async bindAuthenticatedDeviceIdentity(
     input: BindAuthenticatedDeviceIdentityInput,
   ): Promise<TenantContext> {
-    const bindingDocument = await this.#collections.deviceBindingSessions.findOne({
+    const bindingDocument = await this.#tables.deviceBindingSessions.get({
       _id: input.bindingSessionId,
     });
     if (bindingDocument === null) {
@@ -232,9 +163,9 @@ export class MongoWechatBindingStore implements IdentityStore {
       ) {
         throw new IdentityStoreConflictError("DEVICE_BINDING_SESSION_CONFLICT");
       }
-      const sessionDocument = await this.#collections.deviceSessions.findOne({
+      const sessionDocument = await this.#tables.deviceSessions.get({
         deviceId: binding.deviceId,
-        revokedAt: { $exists: false },
+        revokedAt: absent,
         tokenHash: binding.candidateDeviceSessionTokenHash,
       });
       if (sessionDocument === null) {
@@ -265,17 +196,17 @@ export class MongoWechatBindingStore implements IdentityStore {
     }
 
     const [tenant, user, fingerprintDevice, installationDevice] = await Promise.all([
-      this.#collections.tenants.findOne({ _id: input.tenantId, status: "ACTIVE" }),
-      this.#collections.users.findOne({
+      this.#tables.tenants.get({ _id: input.tenantId, status: "ACTIVE" }),
+      this.#tables.users.get({
         _id: input.userId,
         role: "OWNER",
         status: "ACTIVE",
         tenantId: input.tenantId,
       }),
-      this.#collections.deviceIdentities.findOne({
+      this.#tables.deviceIdentities.get({
         publicKeyFingerprint: binding.publicKeyFingerprint,
       }),
-      this.#collections.deviceIdentities.findOne({
+      this.#tables.deviceIdentities.get({
         installationId: binding.installationId,
         tenantId: input.tenantId,
       }),
@@ -317,22 +248,22 @@ export class MongoWechatBindingStore implements IdentityStore {
       tenantId: input.tenantId,
       userId: input.userId,
     });
-    const claim = await this.#collections.deviceBindingSessions.updateOne(
+    const claim = await this.#tables.deviceBindingSessions.change(
       {
         _id: binding._id,
-        deviceBindingAllocation: { $exists: false },
-        expiresAt: { $gt: input.now },
+        deviceBindingAllocation: absent,
+        expiresAt: after(input.now),
         status: "AUTHORIZATION_PENDING",
       },
       {
-        $set: {
+        set: {
           cleanupAt: new Date(input.now.getTime() + 24 * 60 * 60 * 1000),
           deviceBindingAllocation: allocation,
         },
       },
     );
-    if (claim.modifiedCount !== 1) {
-      const settledDocument = await this.#collections.deviceBindingSessions.findOne({
+    if (claim === null) {
+      const settledDocument = await this.#tables.deviceBindingSessions.get({
         _id: binding._id,
       });
       if (settledDocument !== null) {
@@ -370,12 +301,8 @@ export class MongoWechatBindingStore implements IdentityStore {
     );
   }
 
-  async close(): Promise<void> {
-    await this.#client.close();
-  }
-
   async createDeviceBindingSession(input: CreateDeviceBindingSessionRecord): Promise<void> {
-    await this.#collections.deviceBindingSessions.insertOne({
+    await this.#tables.deviceBindingSessions.insert({
       _id: input.id,
       challengeHash: input.challengeHash,
       cleanupAt: input.expiresAt,
@@ -389,150 +316,27 @@ export class MongoWechatBindingStore implements IdentityStore {
   }
 
   async enrollDeviceRefreshCredential(input: EnrollDeviceRefreshCredentialInput): Promise<boolean> {
-    const result = await this.#collections.deviceSessions.updateOne(
+    const result = await this.#tables.deviceSessions.change(
       {
         _id: input.deviceSessionId,
-        $or: [
-          { refreshTokenHash: { $exists: false } },
-          { refreshTokenHash: input.refreshTokenHash },
-        ],
-        revokedAt: { $exists: false },
+        anyOf: [{ refreshTokenHash: absent }, { refreshTokenHash: input.refreshTokenHash }],
+        revokedAt: absent,
       },
       {
-        $set: {
+        set: {
           cleanupAt: input.refreshExpiresAt,
           refreshExpiresAt: input.refreshExpiresAt,
           refreshTokenHash: input.refreshTokenHash,
         },
       },
     );
-    return result.matchedCount === 1;
-  }
-
-  async ensureIndexes(): Promise<void> {
-    await this.#migrateDeviceIdentityIndexes();
-    await this.#migrateDeviceSessionIndexes();
-    await this.#collections.deviceSessions.updateMany(
-      {
-        cleanupAt: { $exists: false },
-        expiresAt: { $type: "date" },
-      },
-      [
-        {
-          $set: {
-            cleanupAt: { $ifNull: ["$refreshExpiresAt", "$expiresAt"] },
-          },
-        },
-      ],
-    );
-    await Promise.all([
-      this.#collections.deviceBindingSessions.createIndex(
-        { bindingTokenHash: 1 },
-        {
-          partialFilterExpression: { bindingTokenHash: { $type: "string" } },
-          unique: true,
-        },
-      ),
-      this.#collections.deviceBindingSessions.createIndex(
-        { cleanupAt: 1 },
-        { expireAfterSeconds: 0 },
-      ),
-      this.#collections.deviceIdentities.createIndex({ publicKeyFingerprint: 1 }, { unique: true }),
-      this.#collections.deviceIdentities.createIndex({ tenantId: 1, status: 1 }),
-      this.#collections.deviceIdentities.createIndex(
-        { tenantId: 1, installationId: 1 },
-        { unique: true },
-      ),
-      this.#collections.deviceSessions.createIndex({ tokenHash: 1 }, { unique: true }),
-      this.#collections.deviceSessions.createIndex(
-        { refreshTokenHash: 1 },
-        {
-          partialFilterExpression: { refreshTokenHash: { $type: "string" } },
-          unique: true,
-        },
-      ),
-      this.#collections.deviceSessions.createIndex({ cleanupAt: 1 }, { expireAfterSeconds: 0 }),
-      this.#collections.users.createIndex({ tenantId: 1, role: 1 }, { unique: true }),
-    ]);
-  }
-
-  async #migrateDeviceIdentityIndexes(): Promise<void> {
-    let rawIndexes: readonly unknown[];
-    try {
-      rawIndexes = await this.#collections.deviceIdentities.listIndexes().toArray();
-    } catch (error) {
-      if (isMongoErrorCode(error, 26)) {
-        return;
-      }
-      throw error;
-    }
-    const indexes = z.array(indexMetadataSchema).parse(rawIndexes);
-    for (const index of indexes) {
-      const partial = index.partialFilterExpression;
-      const exactActivePartial =
-        typeof partial === "object" &&
-        partial !== null &&
-        !Array.isArray(partial) &&
-        Object.keys(partial).length === 1 &&
-        "status" in partial &&
-        partial.status === "ACTIVE";
-      const legacyUniqueTenantIndex =
-        index.name === "tenantId_1" &&
-        isExactAscendingIndex(index, "tenantId") &&
-        index.unique === true &&
-        index.expireAfterSeconds === undefined &&
-        exactActivePartial &&
-        index.sparse !== true &&
-        index.collation === undefined &&
-        index.hidden !== true;
-      if (!legacyUniqueTenantIndex) {
-        continue;
-      }
-      try {
-        await this.#collections.deviceIdentities.dropIndex(index.name);
-      } catch (error) {
-        if (!isMongoErrorCode(error, 27)) {
-          throw error;
-        }
-      }
-    }
-  }
-
-  async #migrateDeviceSessionIndexes(): Promise<void> {
-    let rawIndexes: readonly unknown[];
-    try {
-      rawIndexes = await this.#collections.deviceSessions.listIndexes().toArray();
-    } catch (error) {
-      if (isMongoErrorCode(error, 26)) {
-        return;
-      }
-      throw error;
-    }
-    const indexes = z.array(indexMetadataSchema).parse(rawIndexes);
-    for (const index of indexes) {
-      const legacyExpiresAtTtlIndex =
-        index.name === "expiresAt_1" &&
-        isExactAscendingIndex(index, "expiresAt") &&
-        index.unique !== true &&
-        index.expireAfterSeconds === 0 &&
-        !hasCustomIndexOptions(index);
-      if (!legacyExpiresAtTtlIndex) {
-        continue;
-      }
-      try {
-        await this.#collections.deviceSessions.dropIndex(index.name);
-      } catch (error) {
-        if (!isMongoErrorCode(error, 27)) {
-          throw error;
-        }
-      }
-    }
+    return result !== null;
   }
 
   async findDeviceBindingSessionByBindingTokenHash(
     bindingTokenHash: string,
   ): Promise<StoredDeviceBindingSession | undefined> {
-    const document = await this.#collections.deviceBindingSessions.findOne({
+    const document = await this.#tables.deviceBindingSessions.get({
       bindingTokenHash,
     });
     return document === null
@@ -541,7 +345,7 @@ export class MongoWechatBindingStore implements IdentityStore {
   }
 
   async findDeviceBindingSessionById(id: string): Promise<StoredDeviceBindingSession | undefined> {
-    const document = await this.#collections.deviceBindingSessions.findOne({ _id: id });
+    const document = await this.#tables.deviceBindingSessions.get({ _id: id });
     return document === null
       ? undefined
       : toStoredDeviceBindingSession(deviceBindingSessionDocumentSchema.parse(document));
@@ -550,8 +354,8 @@ export class MongoWechatBindingStore implements IdentityStore {
   async findDeviceSessionByTokenHash(
     deviceSessionTokenHash: string,
   ): Promise<StoredDeviceSessionIdentity | undefined> {
-    const document = await this.#collections.deviceSessions.findOne({
-      revokedAt: { $exists: false },
+    const document = await this.#tables.deviceSessions.get({
+      revokedAt: absent,
       tokenHash: deviceSessionTokenHash,
     });
     if (document === null) {
@@ -579,10 +383,10 @@ export class MongoWechatBindingStore implements IdentityStore {
     refreshTokenHash: string,
   ): Promise<StoredDeviceCredentialContext | undefined> {
     return this.#findDeviceCredentialContext({
-      $or: [
+      anyOf: [
         { refreshTokenHash },
         {
-          lastRotationId: { $type: "string" },
+          lastRotationId: present,
           previousRefreshTokenHash: refreshTokenHash,
         },
       ],
@@ -592,9 +396,9 @@ export class MongoWechatBindingStore implements IdentityStore {
   async findDeviceSessionById(
     deviceSessionId: string,
   ): Promise<StoredDeviceSessionIdentity | undefined> {
-    const document = await this.#collections.deviceSessions.findOne({
+    const document = await this.#tables.deviceSessions.get({
       _id: deviceSessionId,
-      revokedAt: { $exists: false },
+      revokedAt: absent,
     });
     if (document === null) {
       return undefined;
@@ -618,24 +422,24 @@ export class MongoWechatBindingStore implements IdentityStore {
     now: Date,
   ): Promise<boolean> {
     assertDeviceBindingSessionTransition("PROVED", "AUTHORIZATION_PENDING");
-    const result = await this.#collections.deviceBindingSessions.updateOne(
+    const result = await this.#tables.deviceBindingSessions.change(
       {
         _id: id,
-        expiresAt: { $gt: now },
+        expiresAt: after(now),
         status: "PROVED",
       },
       {
-        $set: {
+        set: {
           authorizationSessionId,
           status: "AUTHORIZATION_PENDING",
         },
-        $max: {
+        extend: {
           cleanupAt: authorizationExpiresAt,
           expiresAt: authorizationExpiresAt,
         },
       },
     );
-    return result.modifiedCount === 1;
+    return result !== null;
   }
 
   async extendDeviceBindingAuthorizationRecovery(
@@ -643,20 +447,20 @@ export class MongoWechatBindingStore implements IdentityStore {
     authorizationSessionId: string,
     recoveryExpiresAt: Date,
   ): Promise<boolean> {
-    const result = await this.#collections.deviceBindingSessions.updateOne(
+    const result = await this.#tables.deviceBindingSessions.change(
       {
         _id: id,
         authorizationSessionId,
-        status: { $in: ["AUTHORIZATION_PENDING", "BOUND"] },
+        status: ["AUTHORIZATION_PENDING", "BOUND"],
       },
       {
-        $max: {
+        extend: {
           cleanupAt: recoveryExpiresAt,
           expiresAt: recoveryExpiresAt,
         },
       },
     );
-    return result.matchedCount === 1;
+    return result !== null;
   }
 
   async proveDeviceBindingSession(
@@ -665,7 +469,7 @@ export class MongoWechatBindingStore implements IdentityStore {
     candidateDeviceSessionTokenHash: string,
     candidateDeviceRefreshTokenHash?: string,
   ): Promise<boolean> {
-    const document = await this.#collections.deviceBindingSessions.findOne({ _id: id });
+    const document = await this.#tables.deviceBindingSessions.get({ _id: id });
     if (document === null) {
       return false;
     }
@@ -674,10 +478,10 @@ export class MongoWechatBindingStore implements IdentityStore {
       return false;
     }
     assertDeviceBindingSessionTransition(current.status, "PROVED");
-    const result = await this.#collections.deviceBindingSessions.updateOne(
+    const result = await this.#tables.deviceBindingSessions.change(
       { _id: id, status: current.status },
       {
-        $set: {
+        set: {
           bindingTokenHash,
           ...(candidateDeviceRefreshTokenHash === undefined
             ? {}
@@ -687,62 +491,62 @@ export class MongoWechatBindingStore implements IdentityStore {
         },
       },
     );
-    return result.modifiedCount === 1;
+    return result !== null;
   }
 
   async releaseDeviceBindingAuthorizationPending(
     id: string,
     authorizationSessionId: string,
   ): Promise<boolean> {
-    const result = await this.#collections.deviceBindingSessions.updateOne(
+    const result = await this.#tables.deviceBindingSessions.change(
       {
         _id: id,
         authorizationSessionId,
         status: "AUTHORIZATION_PENDING",
       },
       {
-        $set: { status: "PROVED" },
-        $unset: { authorizationSessionId: "" },
+        set: { status: "PROVED" },
+        remove: { authorizationSessionId: "" },
       },
     );
-    return result.modifiedCount === 1;
+    return result !== null;
   }
 
   async revokeDeviceSession(deviceSessionTokenHash: string, revokedAt: Date): Promise<boolean> {
-    const result = await this.#collections.deviceSessions.updateOne(
+    const result = await this.#tables.deviceSessions.change(
       {
-        revokedAt: { $exists: false },
+        revokedAt: absent,
         tokenHash: deviceSessionTokenHash,
       },
       {
-        $set: { revokedAt },
+        set: { revokedAt },
       },
     );
-    return result.modifiedCount === 1;
+    return result !== null;
   }
 
   async revokeDeviceSessionById(deviceSessionId: string, revokedAt: Date): Promise<boolean> {
-    const result = await this.#collections.deviceSessions.updateOne(
+    const result = await this.#tables.deviceSessions.change(
       {
         _id: deviceSessionId,
-        revokedAt: { $exists: false },
+        revokedAt: absent,
       },
       {
-        $set: { revokedAt },
+        set: { revokedAt },
       },
     );
-    return result.modifiedCount === 1;
+    return result !== null;
   }
 
   async rotateDeviceSession(input: RotateDeviceSessionInput): Promise<DeviceRotationResult> {
-    const result = await this.#collections.deviceSessions.updateOne(
+    const result = await this.#tables.deviceSessions.change(
       {
         _id: input.deviceSessionId,
         refreshTokenHash: input.currentRefreshTokenHash,
-        revokedAt: { $exists: false },
+        revokedAt: absent,
       },
       {
-        $set: {
+        set: {
           cleanupAt: input.refreshExpiresAt,
           expiresAt: input.deviceSessionExpiresAt,
           lastRotationId: input.rotationId,
@@ -753,20 +557,13 @@ export class MongoWechatBindingStore implements IdentityStore {
         },
       },
     );
-    if (result.modifiedCount === 1) {
+    if (result !== null) {
       return true;
     }
-    const current = await this.#collections.deviceSessions.findOne(
-      { _id: input.deviceSessionId, revokedAt: { $exists: false } },
-      {
-        projection: {
-          lastRotationId: 1,
-          previousRefreshTokenHash: 1,
-          refreshTokenHash: 1,
-          tokenHash: 1,
-        },
-      },
-    );
+    const current = await this.#tables.deviceSessions.get({
+      _id: input.deviceSessionId,
+      revokedAt: absent,
+    });
     if (current === null) return "Device session missing or revoked";
     if (current["previousRefreshTokenHash"] !== input.currentRefreshTokenHash)
       return "Refresh credential no longer current";
@@ -782,15 +579,15 @@ export class MongoWechatBindingStore implements IdentityStore {
   async #findDeviceCredentialContext(
     sessionFilter: Readonly<Record<string, unknown>>,
   ): Promise<StoredDeviceCredentialContext | undefined> {
-    const document = await this.#collections.deviceSessions.findOne({
+    const document = await this.#tables.deviceSessions.get({
       ...sessionFilter,
-      revokedAt: { $exists: false },
+      revokedAt: absent,
     });
     if (document === null) {
       return undefined;
     }
     const session = deviceSessionDocumentSchema.parse(document);
-    const deviceDocument = await this.#collections.deviceIdentities.findOne({
+    const deviceDocument = await this.#tables.deviceIdentities.get({
       _id: session.deviceId,
       status: "ACTIVE",
       tenantId: session.tenantId,
@@ -824,7 +621,7 @@ export class MongoWechatBindingStore implements IdentityStore {
     if (binding.candidateDeviceSessionTokenHash === undefined) {
       throw new Error("DEVICE_BINDING_SESSION_CANDIDATE_TOKEN_MISSING");
     }
-    const existingTokenSession = await this.#collections.deviceSessions.findOne({
+    const existingTokenSession = await this.#tables.deviceSessions.get({
       tokenHash: binding.candidateDeviceSessionTokenHash,
     });
     if (
@@ -840,14 +637,14 @@ export class MongoWechatBindingStore implements IdentityStore {
     }
 
     try {
-      await this.#collections.deviceIdentities.updateOne(
+      await this.#tables.deviceIdentities.change(
         {
           _id: allocation.deviceId,
           publicKeyFingerprint: binding.publicKeyFingerprint,
           tenantId: allocation.tenantId,
         },
         {
-          $set: {
+          set: {
             deviceName: binding.deviceName,
             installationId: binding.installationId,
             lastSeenAt: allocation.claimedAt,
@@ -855,31 +652,29 @@ export class MongoWechatBindingStore implements IdentityStore {
             status: "ACTIVE",
             userId: allocation.userId,
           },
-          $setOnInsert: {
+          create: {
             _id: allocation.deviceId,
             createdAt: allocation.claimedAt,
             publicKeyFingerprint: binding.publicKeyFingerprint,
             tenantId: allocation.tenantId,
           },
         },
-        { upsert: true },
       );
-      await this.#collections.tenants.updateOne(
+      await this.#tables.tenants.change(
         { _id: allocation.tenantId },
         {
-          $setOnInsert: {
+          create: {
             _id: allocation.tenantId,
             createdAt: allocation.claimedAt,
             name: "我的内容空间",
             status: "ACTIVE",
           },
         },
-        { upsert: true },
       );
-      await this.#collections.users.updateOne(
+      await this.#tables.users.change(
         { _id: allocation.userId, tenantId: allocation.tenantId },
         {
-          $setOnInsert: {
+          create: {
             _id: allocation.userId,
             createdAt: allocation.claimedAt,
             role: "OWNER",
@@ -887,9 +682,8 @@ export class MongoWechatBindingStore implements IdentityStore {
             tenantId: allocation.tenantId,
           },
         },
-        { upsert: true },
       );
-      await this.#collections.deviceSessions.updateOne(
+      await this.#tables.deviceSessions.change(
         {
           _id: allocation.deviceSessionId,
           deviceId: allocation.deviceId,
@@ -898,7 +692,7 @@ export class MongoWechatBindingStore implements IdentityStore {
           userId: allocation.userId,
         },
         {
-          $setOnInsert: {
+          create: {
             _id: allocation.deviceSessionId,
             cleanupAt:
               binding.candidateDeviceRefreshTokenHash === undefined ||
@@ -922,23 +716,22 @@ export class MongoWechatBindingStore implements IdentityStore {
             userId: allocation.userId,
           },
         },
-        { upsert: true },
       );
     } catch (error) {
       if (!isDuplicateKeyError(error)) {
         throw error;
       }
       const [tenantDevice, owner, deviceSession] = await Promise.all([
-        this.#collections.deviceIdentities.findOne({
+        this.#tables.deviceIdentities.get({
           _id: allocation.deviceId,
         }),
-        this.#collections.users.findOne({
+        this.#tables.users.get({
           role: "OWNER",
           status: "ACTIVE",
           tenantId: allocation.tenantId,
         }),
-        this.#collections.deviceSessions.findOne({
-          $or: [
+        this.#tables.deviceSessions.get({
+          anyOf: [
             { _id: allocation.deviceSessionId },
             { tokenHash: binding.candidateDeviceSessionTokenHash },
           ],
@@ -973,25 +766,25 @@ export class MongoWechatBindingStore implements IdentityStore {
     }
 
     assertDeviceBindingSessionTransition("AUTHORIZATION_PENDING", "BOUND");
-    const settled = await this.#collections.deviceBindingSessions.updateOne(
+    const settled = await this.#tables.deviceBindingSessions.change(
       {
         _id: binding._id,
         "deviceBindingAllocation.deviceSessionId": allocation.deviceSessionId,
         status: "AUTHORIZATION_PENDING",
       },
       {
-        $set: {
+        set: {
           deviceId: allocation.deviceId,
           deviceSessionId: allocation.deviceSessionId,
           status: "BOUND",
           tenantId: allocation.tenantId,
           userId: allocation.userId,
         },
-        $unset: { deviceBindingAllocation: "" },
+        remove: { deviceBindingAllocation: "" },
       },
     );
-    if (settled.modifiedCount !== 1) {
-      const winner = await this.#collections.deviceBindingSessions.findOne({
+    if (settled === null) {
+      const winner = await this.#tables.deviceBindingSessions.get({
         _id: binding._id,
         deviceId: allocation.deviceId,
         deviceSessionId: allocation.deviceSessionId,
@@ -1015,15 +808,15 @@ export class MongoWechatBindingStore implements IdentityStore {
     bindingSessionId: string,
     deviceSessionId: string,
   ): Promise<void> {
-    await this.#collections.deviceBindingSessions.updateOne(
+    await this.#tables.deviceBindingSessions.change(
       {
         _id: bindingSessionId,
         "deviceBindingAllocation.deviceSessionId": deviceSessionId,
         status: "AUTHORIZATION_PENDING",
       },
       {
-        $set: { status: "FAILED" },
-        $unset: { deviceBindingAllocation: "" },
+        set: { status: "FAILED" },
+        remove: { deviceBindingAllocation: "" },
       },
     );
   }
@@ -1032,16 +825,16 @@ export class MongoWechatBindingStore implements IdentityStore {
     allocation: z.infer<typeof deviceBindingAllocationSchema>,
   ): Promise<void> {
     await Promise.all([
-      this.#collections.users.deleteOne({
+      this.#tables.users.delete({
         _id: allocation.userId,
         createdAt: allocation.claimedAt,
         tenantId: allocation.tenantId,
       }),
-      this.#collections.tenants.deleteOne({
+      this.#tables.tenants.delete({
         _id: allocation.tenantId,
         createdAt: allocation.claimedAt,
       }),
-      this.#collections.deviceIdentities.deleteOne({
+      this.#tables.deviceIdentities.delete({
         _id: allocation.deviceId,
         createdAt: allocation.claimedAt,
         tenantId: allocation.tenantId,

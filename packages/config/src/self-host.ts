@@ -8,11 +8,10 @@ const selfHostEnvironment = z.object({
   DXC_LOG_LEVEL: z
     .enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"])
     .default("info"),
-  DXC_MONGODB_DATABASE: z
-    .string()
-    .regex(/^dxc_self_hosted(?:_[a-z0-9]{1,40})?$/u)
-    .default("dxc_self_hosted"),
-  DXC_MONGODB_URI: z.string().regex(/^mongodb(?:\+srv)?:\/\//u),
+  DXC_SQLITE_FILE: z.string().regex(/^\/.+\.sqlite$/u),
+  DXC_SHARED_FILES: z.enum(["0", "1"]).default("0"),
+  DXC_MONGODB_URI: z.never().optional(),
+  DXC_MONGODB_DATABASE: z.never().optional(),
   DXC_PUBLIC_BASE_URL: z
     .url()
     .transform((value) => new URL(value))
@@ -53,8 +52,13 @@ export function loadSelfHostConfig(environment: EnvironmentSource = process.env)
     accountName: values.DXC_WECHAT_ACCOUNT_NAME,
     appId: values.DXC_WECHAT_APP_ID,
     logLevel: values.DXC_LOG_LEVEL,
-    mongodb: { database: values.DXC_MONGODB_DATABASE, uri: values.DXC_MONGODB_URI },
-    objectStorage: { directory: values.DXC_ASSET_DIRECTORY, mode: "filesystem" } as const,
+    sqliteFile: values.DXC_SQLITE_FILE,
+    sharedFiles: values.DXC_SHARED_FILES === "1",
+    objectStorage: {
+      directory: values.DXC_ASSET_DIRECTORY,
+      shared: values.DXC_SHARED_FILES === "1",
+      mode: "filesystem",
+    } as const,
     publicBaseUrl: values.DXC_PUBLIC_BASE_URL.origin,
     server: { host: values.DXC_SERVER_HOST, port: values.DXC_SERVER_PORT },
     tenantId: instanceId("tenant", values.DXC_WECHAT_APP_ID),

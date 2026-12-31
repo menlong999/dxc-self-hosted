@@ -22,11 +22,11 @@
     "lint": "eslint .",
     "package:cli": "node scripts/build-cli-package.mjs",
     "test": "pnpm run build && vitest run --maxWorkers=2",
-    "test:integration:mongodb": "node -e \"if(!process.env.DXC_SELF_HOST_TEST_MONGODB_URI) throw Error('Set DXC_SELF_HOST_TEST_MONGODB_URI to a local temporary MongoDB')\" && vitest run apps/server/test/self-host.integration.test.ts",
     "typecheck": "tsc -b --pretty false && tsc -p tsconfig.tests.json --pretty false",
     "check:source": "node scripts/check-source.mjs",
     "source": "node scripts/check-source.mjs --archive",
-    "verify:cli": "node scripts/verify-cli-package-install.mjs"
+    "verify:cli": "node scripts/verify-cli-package-install.mjs",
+    "test:integration": "pnpm run build && vitest run apps/server/test/self-host.integration.test.ts"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

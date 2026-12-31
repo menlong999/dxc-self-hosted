@@ -19,7 +19,7 @@ import {
   type WechatPermissionId,
 } from "@dxc/contracts";
 import { assertPublishingDraftTransition } from "@dxc/workflow-state";
-import { type Collection, type Db, type Document, MongoClient } from "mongodb";
+import { InstanceDatabase, timestamp, present, through } from "@dxc/instance-store";
 import { z } from "zod";
 
 const RECOVERY_BATCH_LIMIT = 100;
@@ -32,7 +32,7 @@ const publishingIntentDocumentSchema = z
     accountId: z.uuid(),
     approvalId: z.uuid(),
     coverMediaId: z.string().min(1).max(128).optional(),
-    createdAt: z.date(),
+    createdAt: timestamp,
     errorCode: z.string().min(1).optional(),
     errorMessage: z.string().min(1).max(300).optional(),
     idempotencyKeyHash: z.string().regex(/^[a-f0-9]{64}$/u),
@@ -40,13 +40,13 @@ const publishingIntentDocumentSchema = z
     operation: publishingDraftOperationSchema.default("CREATE"),
     previousIntentId: z.uuid().optional(),
     requestHash: z.string().regex(/^[a-f0-9]{64}$/u),
-    reverifyRequestedAt: z.date().optional(),
+    reverifyRequestedAt: timestamp.optional(),
     snapshotHash: z.string().regex(/^[a-f0-9]{64}$/u),
     snapshotId: z.uuid(),
     status: publishingDraftStatusSchema,
     targetIntentId: z.uuid().optional(),
     tenantId: z.uuid(),
-    updatedAt: z.date(),
+    updatedAt: timestamp,
     userId: z.uuid(),
     verification: z
       .object({
@@ -143,7 +143,7 @@ const publishingSnapshotDocumentSchema = z
     coverHash: z.string().regex(/^[a-f0-9]{64}$/u),
     coverMediaType: z.enum(["image/jpeg", "image/png"]),
     coverObjectKey: z.string().min(1),
-    createdAt: z.date(),
+    createdAt: timestamp,
     digest: publishingDigestSchema,
     htmlHash: z.string().regex(/^[a-f0-9]{64}$/u),
     htmlObjectKey: z.string().min(1),
@@ -176,23 +176,11 @@ const coverAssetDocumentSchema = z
     _id: z.uuid(),
     accountId: z.uuid(),
     coverHash: z.string().regex(/^[a-f0-9]{64}$/u),
-    createdAt: z.date(),
+    createdAt: timestamp,
     mediaId: z.string().min(1).max(128),
     tenantId: z.uuid(),
   })
   .strict();
-
-interface StringIdDocument extends Document {
-  readonly _id: string;
-}
-
-interface Collections {
-  readonly auditEvents: Collection<StringIdDocument>;
-  readonly coverAssets: Collection<StringIdDocument>;
-  readonly approvals: Collection<StringIdDocument>;
-  readonly publishingIntents: Collection<StringIdDocument>;
-  readonly snapshots: Collection<StringIdDocument>;
-}
 
 export interface WechatDraftAuthorization {
   readonly bindingVersion: string;
@@ -326,77 +314,60 @@ export class WechatPublishingStore {
     });
   }
 
-  readonly #client: MongoClient;
-  readonly #collections: Collections;
-
-  private constructor(client: MongoClient, database: Db, account: InstanceAccount) {
+  readonly #client: InstanceDatabase;
+  readonly #tables;
+  private constructor(database: InstanceDatabase, account: InstanceAccount) {
     this.#account = account;
-    this.#client = client;
-    this.#collections = {
-      auditEvents: database.collection<StringIdDocument>("audit_events"),
-      coverAssets: database.collection<StringIdDocument>("wechat_cover_assets"),
-      approvals: database.collection<StringIdDocument>("publishing_approvals"),
-      publishingIntents: database.collection<StringIdDocument>("wechat_draft_intents"),
-      snapshots: database.collection<StringIdDocument>("render_snapshots"),
+    this.#client = database;
+    this.#tables = {
+      auditEvents: database.table("audit_events"),
+      coverAssets: database.table("wechat_cover_assets"),
+      approvals: database.table("publishing_approvals"),
+      publishingIntents: database.table("wechat_draft_intents"),
+      snapshots: database.table("render_snapshots"),
     };
   }
 
-  static async connect(
-    uri: string,
-    databaseName: string,
-    account: InstanceAccount,
-  ): Promise<WechatPublishingStore> {
-    const client = new MongoClient(uri, {
-      appName: "dxc-worker",
-      serverSelectionTimeoutMS: 5_000,
-    });
+  static async connect(file: string, account: InstanceAccount): Promise<WechatPublishingStore> {
+    const db = new InstanceDatabase(file, { existing: true });
     try {
-      await client.connect();
-      const database = client.db(databaseName);
-      const instance = await database
-        .collection<{ _id: string; appId: string }>("self_host_instance")
-        .findOne({ _id: "instance" });
-      if (instance?.appId !== account.appId) throw new Error("DXC_SELF_HOST_ACCOUNT_MISMATCH");
-      const store = new WechatPublishingStore(client, database, account);
-      await store.#ensureIndexes();
-      return store;
+      const instance = await db.table("self_host_instance").get({ _id: "instance" });
+      if (instance?.["appId"] !== account.appId) throw Error("DXC_SELF_HOST_ACCOUNT_MISMATCH");
+      return new WechatPublishingStore(db, account);
     } catch (error) {
-      await client.close();
+      db.close();
       throw error;
     }
   }
 
   async claimNextPublishing(now: Date): Promise<WechatPublishingJob | undefined> {
-    const document = await this.#collections.publishingIntents.findOneAndUpdate(
+    const document = await this.#tables.publishingIntents.change(
       { tenantId: this.#account.tenantId, status: "QUEUED" },
       {
-        $set: {
+        set: {
           status: "PREPARING",
           updatedAt: now,
         },
       },
-      {
-        returnDocument: "after",
-        sort: { createdAt: 1 },
-      },
+      "createdAt",
     );
     if (document === null) {
-      const reverifyDocument = await this.#collections.publishingIntents.findOneAndUpdate(
+      const reverifyDocument = await this.#tables.publishingIntents.change(
         {
           tenantId: this.#account.tenantId,
-          mediaId: { $exists: true },
-          reverifyRequestedAt: { $exists: true },
+          mediaId: present,
+          reverifyRequestedAt: present,
           status: "CREATED_UNVERIFIED",
-          $or: [
-            { verificationExpectation: { $exists: true } },
-            { "verification.expectedContentHash": { $exists: true } },
+          anyOf: [
+            { verificationExpectation: present },
+            { "verification.expectedContentHash": present },
           ],
         },
         {
-          $set: { status: "VERIFYING", updatedAt: now },
-          $unset: { reverifyRequestedAt: "" },
+          set: { status: "VERIFYING", updatedAt: now },
+          remove: { reverifyRequestedAt: "" },
         },
-        { returnDocument: "after", sort: { reverifyRequestedAt: 1 } },
+        "reverifyRequestedAt",
       );
       if (reverifyDocument === null) {
         return undefined;
@@ -422,8 +393,9 @@ export class WechatPublishingStore {
     return job;
   }
 
-  async close(): Promise<void> {
-    await this.#client.close();
+  close(): Promise<void> {
+    this.#client.close();
+    return Promise.resolve();
   }
 
   async findCoverMediaId(
@@ -431,7 +403,7 @@ export class WechatPublishingStore {
     accountId: string,
     coverHash: string,
   ): Promise<string | undefined> {
-    const document = await this.#collections.coverAssets.findOne({
+    const document = await this.#tables.coverAssets.get({
       accountId,
       coverHash,
       tenantId,
@@ -442,18 +414,15 @@ export class WechatPublishingStore {
   // The published clients choose one member of a frozen set at approval.
   async hasExactApproval(job: WechatPublishingJob): Promise<boolean> {
     if (!job.bindingVersion || !job.userId) return false;
-    const match = await this.#collections.approvals.findOne(
-      {
-        _id: job.approvalId,
-        tenantId: job.tenantId,
-        userId: job.userId,
-        accountId: job.accountId,
-        bindingVersion: job.bindingVersion,
-        snapshotId: job.snapshotId,
-        snapshotHash: job.snapshotHash,
-      },
-      { projection: { _id: 1 } },
-    );
+    const match = await this.#tables.approvals.get({
+      _id: job.approvalId,
+      tenantId: job.tenantId,
+      userId: job.userId,
+      accountId: job.accountId,
+      bindingVersion: job.bindingVersion,
+      snapshotId: job.snapshotId,
+      snapshotHash: job.snapshotHash,
+    });
     return match !== null;
   }
 
@@ -461,7 +430,7 @@ export class WechatPublishingStore {
     tenantId: string,
     id: string,
   ): Promise<WechatPublishingSnapshot | undefined> {
-    const document = await this.#collections.snapshots.findOne({
+    const document = await this.#tables.snapshots.get({
       _id: id,
       tenantId,
     });
@@ -500,7 +469,7 @@ export class WechatPublishingStore {
     tenantId: string,
     id: string,
   ): Promise<WechatPublishingJob | undefined> {
-    const document = await this.#collections.publishingIntents.findOne({ _id: id, tenantId });
+    const document = await this.#tables.publishingIntents.get({ _id: id, tenantId });
     return document === null
       ? undefined
       : asPublishingJob(publishingIntentDocumentSchema.parse(document));
@@ -512,14 +481,14 @@ export class WechatPublishingStore {
     readonly mediaId: string;
     readonly tenantId: string;
   }): Promise<string> {
-    await this.#collections.coverAssets.updateOne(
+    await this.#tables.coverAssets.change(
       {
         accountId: input.accountId,
         coverHash: input.coverHash,
         tenantId: input.tenantId,
       },
       {
-        $setOnInsert: {
+        create: {
           _id: randomUUID(),
           accountId: input.accountId,
           coverHash: input.coverHash,
@@ -528,9 +497,8 @@ export class WechatPublishingStore {
           tenantId: input.tenantId,
         },
       },
-      { upsert: true },
     );
-    const stored = await this.#collections.coverAssets.findOne({
+    const stored = await this.#tables.coverAssets.get({
       accountId: input.accountId,
       coverHash: input.coverHash,
       tenantId: input.tenantId,
@@ -542,17 +510,15 @@ export class WechatPublishingStore {
   }
 
   async recoverAbandonedPublishing(cutoff: Date, now: Date): Promise<number> {
-    const candidates = await this.#collections.publishingIntents
-      .find({
+    const candidates = await this.#tables.publishingIntents.list(
+      {
         tenantId: this.#account.tenantId,
-        status: {
-          $in: ["PREPARING", "UPLOADING_ASSETS", "CREATING_DRAFT", "VERIFYING"],
-        },
-        updatedAt: { $lte: cutoff },
-      })
-      .sort({ updatedAt: 1 })
-      .limit(RECOVERY_BATCH_LIMIT)
-      .toArray();
+        status: ["PREPARING", "UPLOADING_ASSETS", "CREATING_DRAFT", "VERIFYING"],
+        updatedAt: through(cutoff),
+      },
+      "updatedAt",
+      RECOVERY_BATCH_LIMIT,
+    );
     let recovered = 0;
 
     for (const candidateDocument of candidates) {
@@ -566,7 +532,7 @@ export class WechatPublishingStore {
           ? "ASSET_UPLOAD_UNVERIFIED"
           : "FAILED";
       assertPublishingDraftTransition(candidate.status, target);
-      const result = await this.#collections.publishingIntents.updateOne(
+      const result = await this.#tables.publishingIntents.change(
         {
           _id: candidate._id,
           status: candidate.status,
@@ -574,7 +540,7 @@ export class WechatPublishingStore {
           updatedAt: candidate.updatedAt,
         },
         {
-          $set: {
+          set: {
             errorCode: afterDraftBoundary
               ? "WORKER_INTERRUPTED_AFTER_DRAFT_BOUNDARY"
               : afterAssetBoundary
@@ -594,7 +560,7 @@ export class WechatPublishingStore {
           },
         },
       );
-      if (result.modifiedCount !== 1) {
+      if (result === null) {
         continue;
       }
       recovered += 1;
@@ -624,23 +590,22 @@ export class WechatPublishingStore {
       ...(errorCode === null ? { errorCode: "" } : {}),
       ...(unsetErrorMessage ? { errorMessage: "" } : {}),
     };
-    const document = await this.#collections.publishingIntents.findOneAndUpdate(
+    const document = await this.#tables.publishingIntents.change(
       {
         _id: job.id,
         status: job.status,
         tenantId: job.tenantId,
       },
       {
-        $set: {
+        set: {
           ...storedFields,
           ...(typeof errorCode === "string" ? { errorCode } : {}),
           ...(typeof errorMessage === "string" ? { errorMessage } : {}),
           status: to,
           updatedAt: new Date(),
         },
-        ...(Object.keys(unsetFields).length === 0 ? {} : { $unset: unsetFields }),
+        ...(Object.keys(unsetFields).length === 0 ? {} : { remove: unsetFields }),
       },
-      { returnDocument: "after" },
     );
     if (document === null) {
       throw new Error("WECHAT_DRAFT_TRANSITION_CONFLICT");
@@ -665,7 +630,7 @@ export class WechatPublishingStore {
     readonly to: PublishingDraftStatus;
     readonly verification?: unknown;
   }): Promise<void> {
-    await this.#collections.auditEvents.insertOne({
+    await this.#tables.auditEvents.insert({
       _id: randomUUID(),
       action: input.action,
       actor: "dxc-worker",
@@ -677,27 +642,5 @@ export class WechatPublishingStore {
       to: input.to,
       ...(input.verification === undefined ? {} : { verification: input.verification }),
     });
-  }
-
-  async #ensureIndexes(): Promise<void> {
-    await Promise.all([
-      this.#collections.coverAssets.createIndex(
-        { tenantId: 1, accountId: 1, coverHash: 1 },
-        { unique: true },
-      ),
-      this.#collections.publishingIntents.createIndex({
-        status: 1,
-        createdAt: 1,
-      }),
-      this.#collections.publishingIntents.createIndex({
-        status: 1,
-        updatedAt: 1,
-      }),
-      this.#collections.publishingIntents.createIndex({
-        status: 1,
-        reverifyRequestedAt: 1,
-      }),
-      this.#collections.snapshots.createIndex({ tenantId: 1, snapshotHash: 1 }, { unique: true }),
-    ]);
   }
 }

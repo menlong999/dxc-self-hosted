@@ -28,6 +28,9 @@
     },
     {
       "path": "../../packages/workflow-state"
+    },
+    {
+      "path": "../../packages/instance-store"
     }
   ]
 }

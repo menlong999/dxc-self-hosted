@@ -110,11 +110,11 @@ function fixture(options = {}) {
     if (options.failure && line.includes(options.failure)) throw new Error("test");
     if (command === process.execPath) config(cwd);
     if (line.startsWith("context")) return "unix:///test";
+    if (line.startsWith("volume ls ") && options.legacyVolume)
+      return "dxc-self-hosted_" + options.legacyVolume;
+    if (line.includes("com.docker.compose.service")) return options.legacy ? "mongo" : "";
     if (line.startsWith("ps ")) return options.foreign ? "/elsewhere" : options.existing ? dir : "";
-    if (line.includes(" ps "))
-      return options.unhealthy
-        ? "worker starting"
-        : "mongo healthy\nworker healthy\nserver healthy";
+    if (line.includes(" ps ")) return options.unhealthy ? "dxc starting" : "dxc healthy";
     if (line.includes(" port ")) return "127.0.0.1:12345";
     if (line.includes(" exec ")) return options.ip ?? '{"ipv4":"1.1.1.1","virtualDns":false}';
     return "";
@@ -151,7 +151,9 @@ describe("source installer", () => {
     const f = fixture({ existing: true });
     expect(await f.run("ip")).toMatchObject({ healthy: true, ipv4: "1.1.1.1" });
     expect(f.calls.join(" ")).not.toMatch(/ up | down | build |local-config/u);
-    expect(f.calls.at(-1)).toContain("exec -T worker node wechat-ip.mjs --installer");
+    expect(f.calls.at(-1)).toContain(
+      "exec -T --user 10001:1000 dxc node wechat-ip.mjs --installer",
+    );
   });
   it("checks and reuses existing deployment without rebuilding or provisioning", async () => {
     const f = fixture({ existing: true });
@@ -159,6 +161,14 @@ describe("source installer", () => {
     expect(f.calls.join(" ")).not.toMatch(/ down | build |local-config/u);
     expect(f.calls.join(" ")).toContain("--no-recreate");
   });
+  it.each([{ legacy: true }, { legacyVolume: "mongo" }, { legacyVolume: "assets" }])(
+    "stops on legacy resources before provisioning or rebuilding %j",
+    async (opts) => {
+      const f = fixture(opts);
+      expect(await f.run("start-ip")).toMatchObject({ ok: false, stage: "migration" });
+      expect(f.calls.join(" ")).not.toMatch(/ up |build |local-config| exec | down | rm /u);
+    },
+  );
   it.each([{ foreign: true }, { env: { DOCKER_HOST: "ssh://remote" } }, { failure: "version" }])(
     "stops before changes for %j",
     async (opts) => {
@@ -216,5 +226,157 @@ describe("source installer", () => {
         stdio: "pipe",
       }).length,
     ).toBe(0);
+  });
+});
+
+describe("desktop runtime preparation", () => {
+  function desktop({
+    platform = "darwin",
+    app = false,
+    brew = true,
+    initial = "missing",
+    refuse = false,
+    stayOffline = false,
+    remote = false,
+    compose = true,
+  } = {}) {
+    const dir = temp(),
+      calls = [],
+      log = vi.fn();
+    let running = initial === "ready",
+      present = app;
+    const env = { ProgramFiles: "C:\\Program Files", LOCALAPPDATA: "C:\\Local" };
+    const host = {
+      platform,
+      wait: vi.fn(async () => {}),
+      exists: (file) => {
+        if (file === "/opt/homebrew/bin/brew") return brew;
+        if (platform === "win32")
+          return present && file.startsWith("C:\\Local\\Programs\\DockerDesktop");
+        return present && file.startsWith("/Applications/OrbStack.app");
+      },
+    };
+    function fail(code, stderr = "") {
+      throw Object.assign(new Error("synthetic"), { code, stderr });
+    }
+    const invoke = async (file, args) => {
+      calls.push([file, ...args]);
+      if (file.endsWith("brew") || file === "winget.exe") {
+        if (refuse) fail(1);
+        present = true;
+      } else if (file === "/usr/bin/open" || args[0] === "desktop") running = !stayOffline;
+      else if (args[0] === "context") {
+        if (file === "docker" && initial === "missing" && !running) fail("ENOENT");
+        return remote ? "ssh://remote" : "unix:///test";
+      } else if (args[0] === "version" && !running)
+        fail(1, initial === "denied" ? "permission denied" : "not running");
+      else if (args[0] === "compose" && args[1] === "version" && !compose) fail(1);
+      else if (args[0] === "compose" && args.includes("ps")) return "dxc healthy";
+      else if (args[0] === "compose" && args.includes("port")) return "127.0.0.1:8787";
+      return "";
+    };
+    const run = (action = "trial", allowInstall = true) =>
+      install(action, {
+        host,
+        invoke,
+        dir,
+        environment: env,
+        allowInstall,
+        log,
+        request: async () => ({ status: 200 }),
+      });
+    const installers = () =>
+      calls.filter(([cmd]) => cmd.includes("brew") || cmd.includes("winget"));
+    return { calls, log, host, run, installers };
+  }
+  it("offers exactly one install decision before touching a missing runtime", async () => {
+    const f = desktop();
+    expect(await f.run("trial", false)).toMatchObject({
+      ok: false,
+      runtime: "OrbStack",
+      stage: "consent",
+      next: "confirm-runtime-install",
+    });
+    expect(f.calls).toHaveLength(1);
+    expect(f.installers()).toHaveLength(0);
+  });
+  it("installs OrbStack once with consent, waits and continues the original trial", async () => {
+    const f = desktop();
+    expect(await f.run()).toMatchObject({
+      ok: true,
+      healthy: true,
+      installed: true,
+      runtime: "OrbStack",
+      cleaned: true,
+    });
+    expect(f.installers()).toEqual([["/opt/homebrew/bin/brew", "install", "--cask", "orbstack"]]);
+    expect(f.calls).toContainEqual(["/usr/bin/open", "-a", "/Applications/OrbStack.app"]);
+    expect(f.calls.filter(([, arg]) => arg === "build")).toHaveLength(1);
+    expect(f.log).toHaveBeenCalledWith("context", expect.objectContaining({ code: "ENOENT" }));
+  });
+  it("uses WinGet's exact package and interactive installation without accepting terms", async () => {
+    const f = desktop({ platform: "win32" });
+    expect(await f.run()).toMatchObject({ ok: true, installed: true, runtime: "Docker Desktop" });
+    expect(f.installers()).toEqual([
+      [
+        "winget.exe",
+        "install",
+        "--id",
+        "Docker.DockerDesktop",
+        "--exact",
+        "--source",
+        "winget",
+        "--interactive",
+        "--override",
+        "install --user",
+      ],
+    ]);
+    expect(f.calls).toContainEqual([
+      expect.stringMatching(/docker\.exe$/u),
+      "desktop",
+      "start",
+      "--detach",
+    ]);
+  });
+  it.each(["missing", "stopped"])(
+    "reuses installed application when the CLI is %s",
+    async (initial) => {
+      const f = desktop({ app: true, initial });
+      expect(await f.run("trial", false)).toMatchObject({ ok: true, installed: false });
+      expect(f.installers()).toHaveLength(0);
+    },
+  );
+  it("does not change an existing running engine", async () => {
+    const f = desktop({ initial: "ready" });
+    expect(await f.run()).toMatchObject({ ok: true });
+    expect(f.installers()).toHaveLength(0);
+    expect(f.calls.some(([cmd]) => cmd.includes("open"))).toBe(false);
+  });
+  it.each([
+    [{ platform: "linux" }, "manual"],
+    [{ brew: false }, "macInstall"],
+    [{ initial: "ready", compose: false }, "compose"],
+    [{ initial: "ready", remote: true }, "context"],
+    [{ initial: "denied", app: true }, "docker"],
+    [{ initial: "stopped", app: true, stayOffline: true }, "launch"],
+  ])("does not install over an unusable engine or unknown system %j", async (opts, stage) => {
+    const f = desktop(opts);
+    expect(await f.run()).toMatchObject({ ok: false, stage });
+    expect(f.installers()).toHaveLength(0);
+    expect(f.calls.some(([, arg]) => arg === "build")).toBe(false);
+  });
+  it("stops on a cancelled installation without auto-retrying", async () => {
+    const f = desktop({ refuse: true });
+    expect(await f.run()).toMatchObject({ ok: false, stage: "macInstall" });
+    expect(f.installers()).toHaveLength(1);
+    expect(f.calls.some(([cmd]) => cmd.includes("open"))).toBe(false);
+  });
+  it("never installs or starts an engine for an IP-only request", async () => {
+    for (const allow of [false, true]) {
+      const f = desktop();
+      expect((await f.run("ip", allow)).ok).toBe(false);
+      expect(f.installers()).toHaveLength(0);
+      expect(f.calls.length).toBeLessThan(2);
+    }
   });
 });

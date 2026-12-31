@@ -17,8 +17,8 @@
     "@dxc/security": "workspace:*",
     "@dxc/wechat-client": "workspace:*",
     "@dxc/workflow-state": "workspace:*",
-    "mongodb": "7.5.0",
-    "zod": "4.4.3"
+    "zod": "4.4.3",
+    "@dxc/instance-store": "workspace:*"
   },
   "license": "AGPL-3.0-only"
 }

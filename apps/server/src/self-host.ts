@@ -14,6 +14,7 @@ try {
   });
   try {
     await server.listen(listen);
+    process.send?.("ready");
   } catch (error) {
     await server.close();
     throw error;
